@@ -1,0 +1,78 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Orbit Notch",
+  "version": "0.1.0",
+  "identifier": "com.orbit.widgets",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "notch",
+        "title": "Orbit Notch",
+        "url": "index.html",
+        "width": 560,
+        "height": 700,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required"
+      },
+      {
+        "label": "now-playing",
+        "title": "Now Playing",
+        "url": "index.html?window=now-playing",
+        "width": 448,
+        "height": 504,
+        "x": 96,
+        "y": 96,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required"
+      },
+      {
+        "label": "whatsapp",
+        "title": "WhatsApp",
+        "url": "index.html?window=whatsapp",
+        "width": 456,
+        "height": 584,
+        "x": 140,
+        "y": 96,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "additionalBrowserArgs": "--disable-features=HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

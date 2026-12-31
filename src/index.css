@@ -1,0 +1,453 @@
+@import "tailwindcss";
+
+:root {
+  --t-top: rgba(14, 15, 19, 0.96);
+  --t-mid: rgba(18, 20, 26, 0.96);
+  --t-bottom: rgba(24, 27, 35, 0.97);
+  --t-top-glass: rgba(14, 15, 19, 0.82);
+  --t-mid-glass: rgba(18, 20, 26, 0.80);
+  --t-bottom-glass: rgba(24, 27, 35, 0.85);
+  --t-dock: rgba(10, 11, 15, 0.92);
+  --t-glow: rgba(96, 165, 250, 0.14);
+  --t-rim: rgba(255, 255, 255, 0.13);
+  --t-rim-top: rgba(255, 255, 255, 0.22);
+  --t-accent: #3b82f6;
+  --t-accent-deep: #1d4ed8;
+  --t-accent-soft: #93c5fd;
+  --t-accent-bg: rgba(59, 130, 246, 0.22);
+  --t-accent-ring: rgba(147, 197, 253, 0.45);
+  --t-accent-text: #eff6ff;
+  --notch-surface: rgba(255, 255, 255, 0.045);
+  --notch-border: rgba(255, 255, 255, 0.10);
+  --text-primary: #f8fafc;
+  --text-secondary: #d4d8e2;
+  --text-muted: #949ba8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: "Plus Jakarta Sans", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  caret-color: var(--t-accent-soft);
+}
+
+::selection {
+  background: var(--t-accent-bg);
+  color: var(--t-accent-text);
+}
+
+button:focus-visible,
+input:focus-visible,
+[role="button"]:focus-visible {
+  outline: 1.5px solid var(--t-accent-ring);
+  outline-offset: 1px;
+}
+
+/* Browser preview desktop backdrop */
+.notch-preview-desktop {
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(85% 65% at 50% 100%, rgba(168, 206, 248, 0.92) 0%, transparent 72%),
+    linear-gradient(180deg, #b9d4f2 0%, #9dc1e9 48%, #7faad8 100%);
+}
+
+/* Single persistent morphing Floating Dynamic Island shell (WebView2 DirectComposition safe) */
+.notch-morph {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.notch-morph--collapsed {
+  width: 344px;
+  height: 38px;
+  border-radius: 19px;
+  background:
+    radial-gradient(65% 110% at 50% 100%, var(--t-glow, rgba(96, 165, 250, 0.14)) 0%, transparent 74%),
+    linear-gradient(180deg, var(--t-mid, rgba(18, 20, 26, 0.96)) 0%, var(--t-top, rgba(14, 15, 19, 0.96)) 100%);
+  box-shadow:
+    inset 0 0 0 1px var(--t-rim, rgba(255, 255, 255, 0.13)),
+    inset 0 1px 0 var(--t-rim-top, rgba(255, 255, 255, 0.22)),
+    0 8px 18px -4px rgba(0, 0, 0, 0.52),
+    0 2px 6px rgba(0, 0, 0, 0.32);
+  transition:
+    width 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    height 230ms cubic-bezier(0.4, 0, 0.2, 1),
+    border-radius 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.notch-morph--expanded {
+  width: 464px;
+  height: 304px;
+  border-radius: 26px;
+  background:
+    radial-gradient(84% 52% at 50% 105%, var(--t-glow, rgba(96, 165, 250, 0.14)) 0%, transparent 76%),
+    linear-gradient(180deg, var(--t-top, rgba(14, 15, 19, 0.96)) 0%, var(--t-mid, rgba(18, 20, 26, 0.96)) 54%, var(--t-bottom, rgba(24, 27, 35, 0.97)) 100%);
+  box-shadow:
+    inset 0 0 0 1.25px var(--t-rim, rgba(255, 255, 255, 0.13)),
+    inset 0 1px 0 var(--t-rim-top, rgba(255, 255, 255, 0.22)),
+    0 18px 34px -8px rgba(0, 0, 0, 0.62),
+    0 4px 12px -2px rgba(0, 0, 0, 0.38);
+  transition:
+    width 340ms cubic-bezier(0.22, 1.05, 0.36, 1),
+    height 370ms cubic-bezier(0.22, 1.05, 0.36, 1),
+    border-radius 300ms ease,
+    box-shadow 320ms ease;
+}
+
+.notch-morph--expanded-glass {
+  background:
+    radial-gradient(84% 52% at 50% 105%, var(--t-glow, rgba(96, 165, 250, 0.14)) 0%, transparent 76%),
+    linear-gradient(180deg, var(--t-top-glass, rgba(14, 15, 19, 0.82)) 0%, var(--t-mid-glass, rgba(18, 20, 26, 0.80)) 54%, var(--t-bottom-glass, rgba(24, 27, 35, 0.85)) 100%);
+  backdrop-filter: blur(24px) saturate(145%);
+}
+
+.notch-morph--expanded-live {
+  height: 358px;
+}
+
+.notch-morph--expanded-tall {
+  height: 374px;
+}
+
+.notch-morph--expanded-workspace {
+  height: 400px;
+}
+
+.notch-morph--expanded-phone {
+  height: 536px;
+}
+
+/* Shared standalone panel background (used by WhatsApp pop-out window) */
+.notch-bg-panel {
+  background:
+    radial-gradient(84% 52% at 50% 105%, var(--t-glow, rgba(96, 165, 250, 0.14)) 0%, transparent 76%),
+    linear-gradient(180deg, var(--t-top, rgba(14, 15, 19, 0.96)) 0%, var(--t-mid, rgba(18, 20, 26, 0.96)) 54%, var(--t-bottom, rgba(24, 27, 35, 0.97)) 100%);
+  box-shadow:
+    inset 0 0 0 1.25px var(--t-rim, rgba(255, 255, 255, 0.13)),
+    inset 0 1px 0 var(--t-rim-top, rgba(255, 255, 255, 0.22));
+}
+
+/* Content crossfade layers */
+.notch-pill-layer {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px;
+}
+
+.notch-pill-layer--visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 160ms ease 60ms;
+}
+
+.notch-pill-layer--hidden {
+  position: absolute;
+  inset: 0 0 auto 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 100ms ease 0ms;
+}
+
+/* Fixed-width expanded inner canvas centered inside morphing container */
+.notch-expanded-layer {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 50%;
+  width: 464px;
+  padding: 12px 16px 14px;
+}
+
+.notch-expanded-layer--visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+  transition:
+    opacity 200ms ease 70ms,
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
+}
+
+.notch-expanded-layer--hidden {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-50%) translateY(-6px);
+  pointer-events: none;
+  transition:
+    opacity 100ms ease 0ms,
+    transform 140ms ease 0ms,
+    visibility 0ms linear 100ms;
+}
+
+/* Smooth tab switch reveal */
+@keyframes tabReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.notch-tab-enter {
+  animation: tabReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Inline music bar — Adaptive smoked glass */
+.notch-music-bar {
+  background:
+    radial-gradient(75% 110% at 12% 18%, var(--t-glow) 0%, transparent 66%),
+    linear-gradient(95deg, rgba(14, 12, 18, 0.42) 0%, rgba(12, 10, 16, 0.56) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* Glossy theme-adaptive album artwork orb */
+.notch-album-orb {
+  background: linear-gradient(135deg, var(--t-accent-soft) 0%, var(--t-accent) 52%, var(--t-accent-deep) 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.notch-album-orb::after {
+  content: "";
+  position: absolute;
+  top: 9%;
+  right: 8%;
+  width: 50%;
+  height: 50%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.16) 70%,
+    transparent 100%
+  );
+}
+
+@keyframes orbPulse {
+  0%, 100% {
+    box-shadow: 0 0 10px var(--t-glow);
+  }
+  50% {
+    box-shadow: 0 0 16px var(--t-accent-ring);
+  }
+}
+
+.notch-orb-playing {
+  animation: orbPulse 2.8s ease-in-out infinite;
+}
+
+/* GPU-composited equalizer bars using scaleY */
+@keyframes eqScaleA {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+@keyframes eqScaleB {
+  0%, 100% { transform: scaleY(0.88); }
+  50% { transform: scaleY(0.35); }
+}
+@keyframes eqScaleC {
+  0%, 100% { transform: scaleY(0.45); }
+  45% { transform: scaleY(0.96); }
+}
+
+.eq-bar {
+  height: 14px;
+  border-radius: 9999px;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.eq-scale-1 { animation: eqScaleA 0.92s ease-in-out infinite; }
+.eq-scale-2 { animation: eqScaleB 0.76s ease-in-out infinite; }
+.eq-scale-3 { animation: eqScaleC 1.04s ease-in-out infinite; }
+.eq-scale-4 { animation: eqScaleB 0.84s ease-in-out infinite 0.14s; }
+.eq-scale-5 { animation: eqScaleA 0.98s ease-in-out infinite 0.24s; }
+
+/* Smooth adaptive volume & progress slider */
+.notch-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+  cursor: pointer;
+}
+
+.notch-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid var(--t-accent-soft);
+  box-shadow: 0 0 12px var(--t-glow);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+
+.notch-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  box-shadow: 0 0 16px var(--t-accent-soft);
+}
+
+.notch-slider::-webkit-slider-thumb:active {
+  transform: scale(1.06);
+}
+
+/* Crisp pure-white slider for Now Playing card */
+.np-white-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.20);
+  outline: none;
+  cursor: pointer;
+}
+
+.np-white-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.np-white-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+.np-white-slider--sm {
+  height: 3px;
+}
+
+.np-white-slider--sm::-webkit-slider-thumb {
+  width: 9px;
+  height: 9px;
+}
+
+/* Soft Apple-Music style top/bottom fade mask for live synced lyrics */
+.lyrics-fade-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 16%,
+    #000000 32%,
+    #000000 68%,
+    rgba(0, 0, 0, 0.85) 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 16%,
+    #000000 32%,
+    #000000 68%,
+    rgba(0, 0, 0, 0.85) 84%,
+    transparent 100%
+  );
+}
+
+/* Warm sun weather subtle halo */
+.weather-sun-glow {
+  filter: drop-shadow(0 0 9px rgba(245, 181, 46, 0.34));
+}
+
+/* Subtle scrollbar */
+.orbit-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.orbit-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.orbit-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+}
+
+/* Clean hidden scrollbar for synced lyrics (mouse wheel scroll stays enabled) */
+.lyrics-scroll {
+  scrollbar-width: none;
+}
+
+.lyrics-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Crisp tabular numerals matching Orbit Notch typography */
+.timer-digits {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes timerSwSweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(330%);
+  }
+}
+
+.timer-sw-sweep {
+  animation: timerSwSweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.timer-settings-enter {
+  animation: tabReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes waAlertSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wa-alert-enter {
+  animation: waAlertSlideIn 240ms cubic-bezier(0.22, 1.08, 0.36, 1) both;
+}

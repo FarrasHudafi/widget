@@ -1,0 +1,13 @@
+{
+  "name": "orbit-wa-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Lightweight WhatsApp Linked Device (Multi-Device) bridge for Orbit Notch",
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^7.3.1",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  }
+}

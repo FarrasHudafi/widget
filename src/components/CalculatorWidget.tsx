@@ -769,7 +769,7 @@ export function CalculatorWidget({ onNotify }: CalculatorWidgetProps) {
               Belum ada hitungan
             </span>
             <p className="text-[10px] leading-relaxed text-white/42">
-              Ketik langsung lewat keyboard (`0-9`, `+ - * /`, `Enter`, `Esc`).
+              Ketik langsung lewat keyboard (0–9, + − × ÷, Enter, Esc).
             </p>
           </div>
         ) : (

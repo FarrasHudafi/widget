@@ -22,6 +22,55 @@ Dibangun dengan **Tauri v2**, **Rust (Win32 / WinRT / WASAPI / DXGI / DWM)**, **
 
 ---
 
+## Pratinjau Tampilan
+
+<div align="center">
+
+<img src="docs/screenshots/pill-collapsed.png" alt="Orbit Notch - Mode Kapsul Ringkas" width="380" />
+
+<sub><i>Mode kapsul ringkas saat idle di tengah atas layar</i></sub>
+
+<br /><br />
+
+<img src="docs/screenshots/ringkasan.png" alt="Orbit Notch - Panel Ringkasan" width="460" />
+
+<sub><i><b>Ringkasan</b> — Jam, cuaca live, bar Now Playing, sakelar Mode Fokus, dan kontrol Master Volume Windows</i></sub>
+
+<br /><br />
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/screenshots/sistem.png" alt="Orbit Notch - Monitor Sistem" width="400" /><br />
+      <sub><b>Sistem</b> — Telemetri CPU, GPU, RAM, Disk, & Jaringan real-time</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/screenshots/cuaca.png" alt="Orbit Notch - Cuaca Live" width="400" /><br />
+      <sub><b>Cuaca</b> — Data live Open-Meteo, prakiraan 6 jam & 5 hari, cari kota</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/screenshots/kalkulator.png" alt="Orbit Notch - Kalkulator" width="400" /><br />
+      <sub><b>Kalkulator</b> — Mode Standar & Ilmiah, pratinjau live, & Riwayat</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/screenshots/pengaturan.png" alt="Orbit Notch - Pengaturan & Tema" width="400" /><br />
+      <sub><b>Pengaturan</b> — 5 tema gelap, mode kaca, & kontrol perilaku notch</sub>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+<img src="docs/screenshots/whatsapp.png" alt="Orbit Notch - HP & WhatsApp Linked Device dan Notifikasi Melayang" width="420" />
+
+<sub><i><b>HP & WhatsApp Linked Device</b> — Baca & balas chat langsung beserta kartu notifikasi pesan masuk yang melayang di bawah kapsul</i></sub>
+
+</div>
+
+---
+
 ## Fitur Utama
 
 ### Kapsul & Aktivitas Live
@@ -107,6 +156,7 @@ Hasil build akan tersedia di:
 
 ```text
 widget/
+├── docs/screenshots/           # Screenshot tampilan aplikasi (Retina 2x PNG)
 ├── src/                        # Frontend React 19 + TypeScript + Tailwind v4
 │   ├── App.tsx                 # Router jendela (Notch, Now Playing, WhatsApp) + ErrorBoundary
 │   ├── index.css               # Token tema, animasi morphing, dan styling WebView2-safe

@@ -466,7 +466,11 @@ mod win_media {
         if low.is_empty() {
             return false;
         }
-        if low.contains("orbit-widgets")
+        if low.contains("sela-notch")
+            || low.contains("sela_notch")
+            || low.contains("sela notch")
+            || low.contains("com.sela.notch")
+            || low.contains("orbit-widgets")
             || low.contains("orbit_widgets")
             || low.contains("orbit notch")
             || low.contains("com.orbit.widgets")
@@ -705,7 +709,10 @@ mod win_media {
             return BOOL(1);
         }
         let title_low = String::from_utf16_lossy(&buf[..copied as usize]).to_lowercase();
-        if title_low.contains("orbit notch") || title_low == "now playing" {
+        if title_low.contains("sela notch")
+            || title_low.contains("orbit notch")
+            || title_low == "now playing"
+        {
             return BOOL(1);
         }
         let ctx = &mut *(lparam.0 as *mut BrowserTitleCtx);
@@ -973,7 +980,7 @@ mod win_media {
         let mut items: Vec<(GlobalSystemMediaTransportControlsSession, usize, i64, bool, String)> =
             Vec::with_capacity(raw_count);
 
-        // Filter out our own WebView2/Orbit Notch process and Closed sessions
+        // Filter out our own WebView2/Sela Notch process and Closed sessions
         for i in 0..raw_count {
             let Ok(s) = sessions.GetAt(i as u32) else {
                 continue;
@@ -1036,7 +1043,11 @@ mod win_media {
             }
 
             // Strong boost if foreground window matches this session's app or media title!
-            if !fg_title.is_empty() && !fg_title.contains("orbit notch") && fg_title != "now playing" {
+            if !fg_title.is_empty()
+                && !fg_title.contains("sela notch")
+                && !fg_title.contains("orbit notch")
+                && fg_title != "now playing"
+            {
                 let friendly = friendly_app_name(&app_id).to_lowercase();
                 if !friendly.is_empty() && fg_title.contains(&friendly) {
                     score += 45;

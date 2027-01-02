@@ -1,8 +1,8 @@
 import { useState } from "react";
 import {
   BellOff,
-  Bluetooth,
   Check,
+  ChevronUp,
   Crosshair,
   Download,
   Layers,
@@ -24,6 +24,7 @@ interface SettingsWidgetProps {
   glassMode: boolean;
   adaptiveTheme: boolean;
   hoverAutoOpen: boolean;
+  autoHideTop: boolean;
   autoShowPopout: boolean;
   livePillNotif: boolean;
   waNotifEnabled: boolean;
@@ -33,12 +34,14 @@ interface SettingsWidgetProps {
   onToggleGlassMode: () => void;
   onToggleAdaptiveTheme: () => void;
   onToggleHoverAutoOpen: () => void;
+  onToggleAutoHideTop: () => void;
   onToggleAutoShowPopout: () => void;
   onToggleLivePillNotif: () => void;
   onToggleWaNotif: () => void;
   onToggleWaMuteGroups: () => void;
   onRecenterNotch: () => void;
   onCollapseNow: () => void;
+  onTuckUp: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -120,6 +123,7 @@ export function SettingsWidget({
   glassMode,
   adaptiveTheme,
   hoverAutoOpen,
+  autoHideTop,
   autoShowPopout,
   livePillNotif,
   waNotifEnabled,
@@ -129,12 +133,14 @@ export function SettingsWidget({
   onToggleGlassMode,
   onToggleAdaptiveTheme,
   onToggleHoverAutoOpen,
+  onToggleAutoHideTop,
   onToggleAutoShowPopout,
   onToggleLivePillNotif,
   onToggleWaNotif,
   onToggleWaMuteGroups,
   onRecenterNotch,
   onCollapseNow,
+  onTuckUp,
   onNotify,
 }: SettingsWidgetProps) {
   const [section, setSection] = useState<SettingsSection>("tampilan");
@@ -292,6 +298,13 @@ export function SettingsWidget({
             onToggle={onToggleHoverAutoOpen}
           />
           <ToggleRow
+            icon={ChevronUp}
+            title="Otomatis sembunyi ke atas"
+            description="Lipat jadi garis tipis di tepi atas saat idle"
+            checked={autoHideTop}
+            onToggle={onToggleAutoHideTop}
+          />
+          <ToggleRow
             icon={Smartphone}
             title="Notifikasi WhatsApp di bawah kapsul"
             description="Tampilkan pop-up pesan masuk & telepon berdering"
@@ -344,7 +357,7 @@ export function SettingsWidget({
 
             <button
               type="button"
-              onClick={onCollapseNow}
+              onClick={onTuckUp}
               style={{
                 borderColor: "var(--t-accent-ring)",
                 backgroundColor: "var(--t-accent-bg)",
@@ -352,13 +365,27 @@ export function SettingsWidget({
               className="flex flex-col items-start gap-1.5 rounded-[13px] border p-3 text-left transition-all hover:brightness-110 active:scale-[0.98]"
             >
               <div className="grid h-7 w-7 place-items-center rounded-[9px] bg-white/[0.14] text-[var(--t-accent-text)]">
-                <Minimize2 className="h-3.5 w-3.5" />
+                <ChevronUp className="h-4 w-4" />
               </div>
               <div>
-                <div className="text-[12px] font-semibold text-white">Tutup ke Pill</div>
+                <div className="text-[12px] font-semibold text-white">Sembunyikan ke Atas</div>
                 <div className="mt-0.5 text-[10.5px] leading-snug text-white/75">
-                  Lepas semat &amp; lipat kapsul
+                  Lipat jadi garis tipis di tepi atas
                 </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCollapseNow}
+              className="flex items-center gap-2.5 rounded-[13px] border border-[var(--notch-border)] bg-[var(--notch-surface)] px-3 py-2.5 text-left transition-all hover:border-white/20 hover:bg-white/[0.08] active:scale-[0.98]"
+            >
+              <div className="grid h-7 w-7 shrink-0 place-items-center rounded-[9px] bg-white/[0.08] text-white/80">
+                <Minimize2 className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[11.5px] font-semibold text-white">Tutup ke Pill</div>
+                <div className="truncate text-[10px] text-white/52">Lepas semat &amp; lipat</div>
               </div>
             </button>
 
@@ -380,30 +407,19 @@ export function SettingsWidget({
                 <div className="truncate text-[10px] text-white/52">Output &amp; mixer OS</div>
               </div>
             </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                void openWindowsSettings("bluetooth");
-                onNotify?.("Membuka Setelan Bluetooth Windows");
-              }}
-              className="flex items-center gap-2.5 rounded-[13px] border border-[var(--notch-border)] bg-[var(--notch-surface)] px-3 py-2.5 text-left transition-all hover:border-white/20 hover:bg-white/[0.08] active:scale-[0.98]"
-            >
-              <div className="grid h-7 w-7 shrink-0 place-items-center rounded-[9px] bg-white/[0.08] text-white/80">
-                <Bluetooth className="h-3.5 w-3.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[11.5px] font-semibold text-white">
-                  Bluetooth OS
-                </div>
-                <div className="truncate text-[10px] text-white/52">Setelan perangkat</div>
-              </div>
-            </button>
           </div>
 
           {/* Status Footer */}
           <div className="flex items-center justify-between rounded-[12px] border border-white/[0.08] bg-black/22 px-3 py-2 text-[10.5px]">
-            <span className="font-semibold text-white/75">Orbit Notch · v0.1.0</span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white/75">
+              <img
+                src="/logo.svg"
+                alt=""
+                draggable={false}
+                className="h-4 w-4 rounded-[4px]"
+              />
+              <span>Sela Notch · v0.1.0</span>
+            </span>
             <span className="inline-flex items-center gap-1.5 text-white/60">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${

@@ -142,6 +142,15 @@ export async function listenNotchState(
   });
 }
 
+export async function listenNotchTucked(
+  onChange: (tucked: boolean) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<boolean>("notch-tucked", (event) => {
+    onChange(Boolean(event.payload));
+  });
+}
+
 export async function listenMediaState(
   onChange: (media: NowPlayingState) => void
 ): Promise<UnlistenFn> {
@@ -154,6 +163,16 @@ export async function listenMediaState(
 export async function setNotchExpanded(expanded: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("set_notch_expanded", { expanded });
+}
+
+export async function setNotchTucked(tucked: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_notch_tucked", { tucked });
+}
+
+export async function setNotchAutoHideTop(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_notch_auto_hide_top", { enabled });
 }
 
 export async function setNotchPinned(pinned: boolean): Promise<void> {
@@ -770,6 +789,11 @@ export async function waSetMute(jid: string, muted: boolean): Promise<void> {
 export async function waSyncMutes(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("wa_sync_mutes");
+}
+
+export async function waResyncChat(jid: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("wa_resync_chat", { jid });
 }
 
 export async function waOpenDesktop(): Promise<void> {

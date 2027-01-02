@@ -96,6 +96,61 @@ input:focus-visible,
     box-shadow 220ms ease;
 }
 
+.notch-morph--tucked {
+  width: 124px;
+  height: 8px;
+  border-radius: 0 0 9px 9px;
+  background:
+    linear-gradient(180deg, var(--t-top, rgba(14, 15, 19, 0.96)) 0%, var(--t-mid, rgba(18, 20, 26, 0.96)) 100%);
+  box-shadow:
+    inset 0 -1px 0 var(--t-rim-top, rgba(255, 255, 255, 0.24)),
+    inset 1px 0 0 var(--t-rim, rgba(255, 255, 255, 0.12)),
+    inset -1px 0 0 var(--t-rim, rgba(255, 255, 255, 0.12)),
+    0 4px 12px -2px rgba(0, 0, 0, 0.48);
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.notch-morph--tucked:hover,
+.notch-morph--tucked:focus-within {
+  width: 152px;
+  height: 22px;
+  border-radius: 0 0 12px 12px;
+  box-shadow:
+    inset 0 -1px 0 var(--t-accent-ring, rgba(147, 197, 253, 0.48)),
+    inset 1px 0 0 var(--t-rim, rgba(255, 255, 255, 0.16)),
+    inset -1px 0 0 var(--t-rim, rgba(255, 255, 255, 0.16)),
+    0 8px 18px -4px rgba(0, 0, 0, 0.58),
+    0 2px 10px -2px var(--t-glow, rgba(96, 165, 250, 0.2));
+}
+
+.notch-tuck-idle {
+  opacity: 1;
+  transition: opacity 140ms ease;
+}
+
+.notch-tuck-hover {
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 160ms ease, transform 180ms ease;
+}
+
+.notch-morph--tucked:hover .notch-tuck-idle,
+.notch-morph--tucked:focus-within .notch-tuck-idle {
+  animation: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.notch-morph--tucked:hover .notch-tuck-hover,
+.notch-morph--tucked:focus-within .notch-tuck-hover {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .notch-morph--expanded {
   width: 464px;
   height: 304px;
@@ -415,7 +470,7 @@ input:focus-visible,
   display: none;
 }
 
-/* Crisp tabular numerals matching Orbit Notch typography */
+/* Crisp tabular numerals matching Sela Notch typography */
 .timer-digits {
   font-variant-numeric: tabular-nums;
 }

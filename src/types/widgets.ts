@@ -262,6 +262,20 @@ export interface WhatsappChat {
   archived?: boolean;
 }
 
+export interface WhatsappMedia {
+  kind: "image" | "video" | "sticker" | "audio";
+  url: string;
+  previewUrl?: string | null;
+  mimeType?: string | null;
+  width?: number | null;
+  height?: number | null;
+  durationSec?: number | null;
+  isGif?: boolean;
+  isPtt?: boolean;
+  waveform?: number[] | null;
+  caption?: string | null;
+}
+
 export interface WhatsappMessage {
   id: string;
   jid: string;
@@ -270,6 +284,7 @@ export interface WhatsappMessage {
   text: string;
   timestamp: number;
   status: string;
+  media?: WhatsappMedia | null;
 }
 
 export interface WhatsappState {

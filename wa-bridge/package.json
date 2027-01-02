@@ -1,9 +1,9 @@
 {
-  "name": "orbit-wa-bridge",
+  "name": "sela-wa-bridge",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Lightweight WhatsApp Linked Device (Multi-Device) bridge for Orbit Notch",
+  "description": "Lightweight WhatsApp Linked Device (Multi-Device) bridge for Sela Notch",
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@whiskeysockets/baileys": "^7.3.1",

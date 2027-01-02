@@ -21,6 +21,10 @@ pub const NOTCH_WINDOW_HEIGHT: f64 = 700.0;
 const FLOAT_TOP_MARGIN: f64 = 10.0;
 const PILL_HIT_WIDTH: f64 = 356.0;
 const PILL_HIT_HEIGHT: f64 = 46.0;
+const TUCK_HIT_WIDTH: f64 = 160.0;
+const TUCK_ENTER_HEIGHT: f64 = 12.0;
+const TUCK_STAY_HEIGHT: f64 = 26.0;
+const TUCK_DWELL_MS: u64 = 190;
 const ALERT_HIT_WIDTH: f64 = 376.0;
 const PANEL_HIT_WIDTH: f64 = 474.0;
 const PANEL_HIT_HEIGHT: f64 = 316.0;
@@ -32,6 +36,8 @@ pub struct NotchControlState {
     pub input_locked: Arc<AtomicBool>,
     pub hover_auto_open: Arc<AtomicBool>,
     pub expanded: Arc<AtomicBool>,
+    pub tucked: Arc<AtomicBool>,
+    pub auto_hide_top: Arc<AtomicBool>,
     pub panel_height: Arc<AtomicU32>,
     pub alert_height: Arc<AtomicU32>,
 }
@@ -43,6 +49,8 @@ impl NotchControlState {
             input_locked: Arc::new(AtomicBool::new(false)),
             hover_auto_open: Arc::new(AtomicBool::new(true)),
             expanded: Arc::new(AtomicBool::new(false)),
+            tucked: Arc::new(AtomicBool::new(false)),
+            auto_hide_top: Arc::new(AtomicBool::new(false)),
             panel_height: Arc::new(AtomicU32::new(PANEL_HIT_HEIGHT as u32)),
             alert_height: Arc::new(AtomicU32::new(0)),
         }
@@ -100,6 +108,10 @@ pub fn start_notch_hover_watcher(
             let scale = if initial_scale > 0.0 { initial_scale } else { 1.0 };
             let mut last_ignore: Option<bool> = None;
             let mut leave_started: Option<Instant> = None;
+            let mut tuck_hovered = false;
+            let mut tuck_dwell_started: Option<Instant> = None;
+            let mut prev_tucked_collapsed = false;
+            let mut tuck_wait_leave = false;
 
             loop {
                 std::thread::sleep(Duration::from_millis(25));
@@ -134,6 +146,22 @@ pub fn start_notch_hover_watcher(
                 let cx = pt.x as f64;
                 let cy = pt.y as f64;
 
+                let left_button_down =
+                    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+                let pinned = state.pinned.load(Ordering::Relaxed);
+                let input_locked = state.input_locked.load(Ordering::Relaxed);
+                let auto_open = state.hover_auto_open.load(Ordering::Relaxed);
+                let is_expanded = state.expanded.load(Ordering::Relaxed);
+                let auto_hide_top = state.auto_hide_top.load(Ordering::Relaxed);
+                let is_tucked = !is_expanded && (state.tucked.load(Ordering::Relaxed) || auto_hide_top);
+
+                if is_tucked && !prev_tucked_collapsed {
+                    tuck_hovered = false;
+                    tuck_dwell_started = None;
+                    tuck_wait_leave = true;
+                }
+                prev_tucked_collapsed = is_tucked;
+
                 let pill_half_w = (PILL_HIT_WIDTH * scale) / 2.0;
                 let pill_h = PILL_HIT_HEIGHT * scale;
                 let in_pill = cx >= center_x - pill_half_w
@@ -141,13 +169,28 @@ pub fn start_notch_hover_watcher(
                     && cy >= float_top
                     && cy <= float_top + pill_h;
 
+                let tuck_half_w = (TUCK_HIT_WIDTH * scale) / 2.0;
+                let in_tuck_enter = cx >= center_x - tuck_half_w
+                    && cx <= center_x + tuck_half_w
+                    && cy >= top_y
+                    && cy <= top_y + (TUCK_ENTER_HEIGHT * scale);
+                let in_tuck_stay = cx >= center_x - tuck_half_w
+                    && cx <= center_x + tuck_half_w
+                    && cy >= top_y
+                    && cy <= top_y + (TUCK_STAY_HEIGHT * scale);
+
                 let alert_h_logical = state.alert_height.load(Ordering::Relaxed) as f64;
                 let alert_half_w = (ALERT_HIT_WIDTH * scale) / 2.0;
+                let collapsed_alert_top = if is_tucked {
+                    top_y + (8.0 * scale)
+                } else {
+                    float_top + pill_h
+                };
                 let in_collapsed_alert = alert_h_logical > 0.0
                     && cx >= center_x - alert_half_w
                     && cx <= center_x + alert_half_w
-                    && cy > float_top + pill_h
-                    && cy <= float_top + pill_h + ((alert_h_logical + 16.0) * scale);
+                    && cy > collapsed_alert_top
+                    && cy <= collapsed_alert_top + ((alert_h_logical + 16.0) * scale);
 
                 let panel_half_w = (PANEL_HIT_WIDTH * scale) / 2.0;
                 let active_panel_h = state.panel_height.load(Ordering::Relaxed).max(240) as f64;
@@ -162,30 +205,70 @@ pub fn start_notch_hover_watcher(
                     && cy >= float_top
                     && cy <= float_top + panel_h;
 
-                let left_button_down =
-                    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
-                let pinned = state.pinned.load(Ordering::Relaxed);
-                let input_locked = state.input_locked.load(Ordering::Relaxed);
-                let auto_open = state.hover_auto_open.load(Ordering::Relaxed);
-                let is_expanded = state.expanded.load(Ordering::Relaxed);
-
                 if !is_expanded {
-                    let should_ignore = !(in_pill || in_collapsed_alert);
-                    if last_ignore != Some(should_ignore) {
-                        let _ = window.set_ignore_cursor_events(should_ignore);
-                        last_ignore = Some(should_ignore);
-                    }
-
-                    if in_pill && auto_open {
-                        state.expanded.store(true, Ordering::Relaxed);
-                        leave_started = None;
-                        if last_ignore != Some(false) {
-                            let _ = window.set_ignore_cursor_events(false);
-                            last_ignore = Some(false);
+                    if is_tucked {
+                        if !in_tuck_stay {
+                            tuck_wait_leave = false;
                         }
-                        let _ = window.emit("notch-state", true);
+                        if tuck_hovered {
+                            if !in_tuck_stay && !left_button_down {
+                                tuck_hovered = false;
+                                tuck_dwell_started = None;
+                            }
+                        } else if in_tuck_enter {
+                            tuck_hovered = true;
+                        }
+
+                        let should_ignore = !(tuck_hovered || in_collapsed_alert);
+                        if last_ignore != Some(should_ignore) {
+                            let _ = window.set_ignore_cursor_events(should_ignore);
+                            last_ignore = Some(should_ignore);
+                        }
+
+                        // Auto-hide mode: brief dwell on the slim top handle glides the notch open
+                        if tuck_hovered && auto_hide_top && auto_open && !tuck_wait_leave {
+                            match tuck_dwell_started {
+                                None => tuck_dwell_started = Some(Instant::now()),
+                                Some(since)
+                                    if since.elapsed() >= Duration::from_millis(TUCK_DWELL_MS) =>
+                                {
+                                    state.expanded.store(true, Ordering::Relaxed);
+                                    tuck_dwell_started = None;
+                                    tuck_hovered = false;
+                                    leave_started = None;
+                                    if last_ignore != Some(false) {
+                                        let _ = window.set_ignore_cursor_events(false);
+                                        last_ignore = Some(false);
+                                    }
+                                    let _ = window.emit("notch-state", true);
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            tuck_dwell_started = None;
+                        }
+                    } else {
+                        tuck_hovered = false;
+                        tuck_dwell_started = None;
+                        let should_ignore = !(in_pill || in_collapsed_alert);
+                        if last_ignore != Some(should_ignore) {
+                            let _ = window.set_ignore_cursor_events(should_ignore);
+                            last_ignore = Some(should_ignore);
+                        }
+
+                        if in_pill && auto_open {
+                            state.expanded.store(true, Ordering::Relaxed);
+                            leave_started = None;
+                            if last_ignore != Some(false) {
+                                let _ = window.set_ignore_cursor_events(false);
+                                last_ignore = Some(false);
+                            }
+                            let _ = window.emit("notch-state", true);
+                        }
                     }
                 } else {
+                    tuck_hovered = false;
+                    tuck_dwell_started = None;
                     let keep_interactive = in_panel || left_button_down;
                     let should_ignore = !keep_interactive;
                     if last_ignore != Some(should_ignore) {
@@ -204,7 +287,11 @@ pub fn start_notch_hover_watcher(
                                 state.expanded.store(false, Ordering::Relaxed);
                                 leave_started = None;
                                 let _ = window.emit("notch-state", false);
-                                let next_ignore = !(in_pill || in_collapsed_alert);
+                                let next_ignore = if auto_hide_top {
+                                    !in_collapsed_alert
+                                } else {
+                                    !(in_pill || in_collapsed_alert)
+                                };
                                 let _ = window.set_ignore_cursor_events(next_ignore);
                                 last_ignore = Some(next_ignore);
                             }
@@ -233,9 +320,41 @@ pub fn set_notch_expanded(
 ) -> Result<(), String> {
     state.expanded.store(expanded, Ordering::Relaxed);
     if expanded {
+        state.tucked.store(false, Ordering::Relaxed);
         let _ = window.set_ignore_cursor_events(false);
+        let _ = window.emit("notch-tucked", false);
     }
     let _ = window.emit("notch-state", expanded);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_notch_tucked(
+    window: WebviewWindow,
+    state: State<'_, NotchControlState>,
+    tucked: bool,
+) -> Result<(), String> {
+    state.tucked.store(tucked, Ordering::Relaxed);
+    if tucked {
+        state.pinned.store(false, Ordering::Relaxed);
+        state.expanded.store(false, Ordering::Relaxed);
+        let _ = window.emit("notch-state", false);
+    }
+    let _ = window.emit("notch-tucked", tucked);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_notch_auto_hide_top(
+    window: WebviewWindow,
+    state: State<'_, NotchControlState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.auto_hide_top.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        state.tucked.store(false, Ordering::Relaxed);
+        let _ = window.emit("notch-tucked", false);
+    }
     Ok(())
 }
 

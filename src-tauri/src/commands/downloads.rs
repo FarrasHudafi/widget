@@ -290,9 +290,9 @@ mod sqlite_probe {
         let finalize: FnFinalize = unsafe { std::mem::transmute(p_fin) };
         let close: FnClose = unsafe { std::mem::transmute(p_close) };
 
-        let tmp_base = std::env::temp_dir().join("orbit_notch_dl_probe.db");
-        let tmp_wal = std::env::temp_dir().join("orbit_notch_dl_probe.db-wal");
-        let tmp_shm = std::env::temp_dir().join("orbit_notch_dl_probe.db-shm");
+        let tmp_base = std::env::temp_dir().join("sela_notch_dl_probe.db");
+        let tmp_wal = std::env::temp_dir().join("sela_notch_dl_probe.db-wal");
+        let tmp_shm = std::env::temp_dir().join("sela_notch_dl_probe.db-shm");
 
         let sql = CString::new(
             "SELECT current_path, target_path, received_bytes, total_bytes \

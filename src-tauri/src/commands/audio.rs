@@ -482,7 +482,7 @@ mod win_audio {
             "zoom.exe" => Some("Zoom"),
             "ms-teams.exe" | "teams.exe" => Some("Teams"),
             "steam.exe" | "steamwebhelper.exe" => Some("Steam"),
-            "orbit-widgets.exe" => Some("Orbit Notch"),
+            "sela-notch.exe" | "orbit-widgets.exe" => Some("Sela Notch"),
             "msedgewebview2.exe" => Some("WebView Audio"),
             "wmplayer.exe" | "microsoft.media.player.exe" => Some("Media Player"),
             _ => None,

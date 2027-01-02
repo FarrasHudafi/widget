@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Orbit Notch",
+  "productName": "Sela Notch",
   "version": "0.1.0",
   "identifier": "com.orbit.widgets",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "notch",
-        "title": "Orbit Notch",
+        "title": "Sela Notch",
         "url": "index.html",
         "width": 560,
         "height": 700,

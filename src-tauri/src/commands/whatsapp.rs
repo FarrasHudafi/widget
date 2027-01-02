@@ -32,6 +32,31 @@ pub struct WhatsappChat {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WhatsappMedia {
+    pub kind: String, // "image" | "video" | "sticker" | "audio"
+    pub url: String,
+    #[serde(default)]
+    pub preview_url: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_sec: Option<u32>,
+    #[serde(default)]
+    pub is_gif: bool,
+    #[serde(default)]
+    pub is_ptt: bool,
+    #[serde(default)]
+    pub waveform: Option<Vec<u8>>,
+    #[serde(default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WhatsappMessage {
     pub id: String,
     pub jid: String,
@@ -40,6 +65,8 @@ pub struct WhatsappMessage {
     pub text: String,
     pub timestamp: u64,
     pub status: String,
+    #[serde(default)]
+    pub media: Option<WhatsappMedia>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -543,6 +570,24 @@ pub fn wa_sync_mutes(
         .unwrap_or(false);
     if has_runtime {
         store.send_command(&app, json!({ "cmd": "sync_mutes" }))?;
+    }
+    Ok(())
+}
+
+/// Re-syncs profile picture and on-demand media history for a single WhatsApp chat.
+#[tauri::command]
+pub fn wa_resync_chat(
+    app: AppHandle,
+    store: State<'_, WhatsappStore>,
+    jid: String,
+) -> Result<(), String> {
+    let has_runtime = store
+        .0
+        .lock()
+        .map(|g| g.runtime.is_some())
+        .unwrap_or(false);
+    if has_runtime {
+        store.send_command(&app, json!({ "cmd": "resync_chat", "jid": jid }))?;
     }
     Ok(())
 }

@@ -59,7 +59,7 @@ class WidgetErrorBoundary extends Component<
             className="flex h-[38px] items-center gap-2 rounded-full border border-white/20 bg-[#12141a]/95 px-4 text-[12px] font-semibold text-white shadow-lg"
           >
             <RefreshCw className="h-3.5 w-3.5 text-sky-300" />
-            <span>Orbit Notch · Klik untuk muat ulang</span>
+            <span>Sela Notch · Klik untuk muat ulang</span>
           </button>
         </div>
       );
@@ -422,12 +422,17 @@ function StandalonePhoneWindow() {
             className="flex items-center gap-1.5"
             onMouseDown={(e) => e.stopPropagation()}
           >
-            {wa.status === "connected" && (
+            {wa.status === "connected" ? (
               <span className="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-white/65">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 Terhubung
               </span>
-            )}
+            ) : wa.chats.length > 0 && wa.status !== "qr" ? (
+              <span className="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-200/85">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                Offline
+              </span>
+            ) : null}
             <button
               type="button"
               onClick={() => {

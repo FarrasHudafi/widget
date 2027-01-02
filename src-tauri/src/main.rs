@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    orbit_widgets_lib::run()
+    sela_notch_lib::run()
 }

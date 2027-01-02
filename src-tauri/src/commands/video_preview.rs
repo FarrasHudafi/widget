@@ -119,7 +119,10 @@ mod win_dwm {
         let title_lower = win_title.to_lowercase();
 
         // Skip our own app windows
-        if title_lower.contains("orbit notch") || title_lower == "now playing" {
+        if title_lower.contains("sela notch")
+            || title_lower.contains("orbit notch")
+            || title_lower == "now playing"
+        {
             return BOOL(1);
         }
 

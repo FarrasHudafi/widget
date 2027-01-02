@@ -1,12 +1,14 @@
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager, Runtime,
 };
 
 use crate::commands::window::{
-    position_notch_top_center, NOTCH_WINDOW_HEIGHT, NOTCH_WINDOW_WIDTH,
+    position_notch_top_center, NotchControlState, NOTCH_WINDOW_HEIGHT, NOTCH_WINDOW_WIDTH,
 };
+use std::sync::atomic::Ordering;
 
 fn toggle_notch<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("notch") {
@@ -21,9 +23,31 @@ fn toggle_notch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn show_and_recenter<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<NotchControlState>() {
+        state.tucked.store(false, Ordering::Relaxed);
+    }
     if let Some(window) = app.get_webview_window("notch") {
         let _ = window.show();
         let _ = position_notch_top_center(&window, NOTCH_WINDOW_WIDTH, NOTCH_WINDOW_HEIGHT);
+        let _ = window.emit("notch-tucked", false);
+    }
+}
+
+fn toggle_tuck<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<NotchControlState>() {
+        let next = !state.tucked.load(Ordering::Relaxed);
+        state.tucked.store(next, Ordering::Relaxed);
+        if next {
+            state.pinned.store(false, Ordering::Relaxed);
+            state.expanded.store(false, Ordering::Relaxed);
+        }
+        if let Some(window) = app.get_webview_window("notch") {
+            let _ = window.show();
+            if next {
+                let _ = window.emit("notch-state", false);
+            }
+            let _ = window.emit("notch-tucked", next);
+        }
     }
 }
 
@@ -86,6 +110,13 @@ fn toggle_whatsapp<R: Runtime>(app: &AppHandle<R>) {
 pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let toggle_item =
         MenuItem::with_id(app, "toggle-notch", "Tampilkan / Sembunyikan Notch", true, None::<&str>)?;
+    let tuck_item = MenuItem::with_id(
+        app,
+        "toggle-tuck",
+        "Sembunyikan ke Atas / Turunkan",
+        true,
+        None::<&str>,
+    )?;
     let popout_item =
         MenuItem::with_id(app, "toggle-popout", "Tampilkan / Sembunyikan Now Playing", true, None::<&str>)?;
     let whatsapp_item =
@@ -93,12 +124,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let recenter_item =
         MenuItem::with_id(app, "recenter", "Reset Posisi Tengah Atas", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Keluar Orbit Notch", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Keluar Sela Notch", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
             &toggle_item,
+            &tuck_item,
             &popout_item,
             &whatsapp_item,
             &recenter_item,
@@ -107,12 +139,13 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         ],
     )?;
 
-    let mut builder = TrayIconBuilder::with_id("orbit-notch-tray")
-        .tooltip("Orbit Notch")
+    let mut builder = TrayIconBuilder::with_id("sela-notch-tray")
+        .tooltip("Sela Notch")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app_handle, event| match event.id.as_ref() {
             "toggle-notch" => toggle_notch(app_handle),
+            "toggle-tuck" => toggle_tuck(app_handle),
             "toggle-popout" => toggle_popout(app_handle),
             "toggle-whatsapp" => toggle_whatsapp(app_handle),
             "recenter" => show_and_recenter(app_handle),
@@ -130,7 +163,9 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon().cloned() {
+    if let Ok(icon) = Image::from_bytes(include_bytes!("../icons/icon.png")) {
+        builder = builder.icon(icon);
+    } else if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
 

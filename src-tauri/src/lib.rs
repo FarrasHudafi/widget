@@ -22,15 +22,15 @@ use commands::{
     },
     whatsapp::{
         wa_connect, wa_disconnect, wa_get_messages, wa_get_state, wa_mark_read, wa_open_desktop,
-        wa_reject_call, wa_send_message, wa_set_mute, wa_sync_mutes, WhatsappStore,
+        wa_reject_call, wa_resync_chat, wa_send_message, wa_set_mute, wa_sync_mutes, WhatsappStore,
     },
     window::{
         hide_widget, is_popout_visible, open_now_playing_popout, open_whatsapp_popout,
         open_windows_settings, position_notch_top_center, recenter_notch, set_notch_alert_height,
-        set_notch_expanded, set_notch_hover_auto_open, set_notch_input_lock,
-        set_notch_panel_height, set_notch_pinned, set_widget_always_on_top, set_widget_size,
-        start_notch_hover_watcher, toggle_now_playing_popout, NotchControlState,
-        NOTCH_WINDOW_HEIGHT, NOTCH_WINDOW_WIDTH,
+        set_notch_auto_hide_top, set_notch_expanded, set_notch_hover_auto_open,
+        set_notch_input_lock, set_notch_panel_height, set_notch_pinned, set_notch_tucked,
+        set_widget_always_on_top, set_widget_size, start_notch_hover_watcher,
+        toggle_now_playing_popout, NotchControlState, NOTCH_WINDOW_HEIGHT, NOTCH_WINDOW_WIDTH,
     },
     workspace::{load_workspace_data, save_workspace_data},
 };
@@ -77,6 +77,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Smooth fixed-canvas Notch & Pop-out Window commands
             set_notch_expanded,
+            set_notch_tucked,
+            set_notch_auto_hide_top,
             set_notch_pinned,
             set_notch_input_lock,
             set_notch_hover_auto_open,
@@ -139,10 +141,11 @@ pub fn run() {
             wa_reject_call,
             wa_set_mute,
             wa_sync_mutes,
+            wa_resync_chat,
             wa_open_desktop,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Orbit Notch")
+        .expect("error while building Sela Notch")
         .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
                 if let Some(wa) = app_handle.try_state::<WhatsappStore>() {

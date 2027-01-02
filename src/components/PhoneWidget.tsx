@@ -6,20 +6,27 @@ import {
   CheckCheck,
   ChevronLeft,
   ExternalLink,
+  Film,
+  Image as ImageIcon,
   Loader2,
   LogOut,
   Maximize2,
   MessageSquare,
+  Mic,
+  Pause,
   PhoneIncoming,
+  Play,
   QrCode,
   RefreshCw,
   Search,
   Smartphone,
+  User,
   Users,
+  WifiOff,
   X,
 } from "lucide-react";
-import { isTauriRuntime, waOpenDesktop } from "../lib/tauri";
-import type { WhatsappChat, WhatsappMessage, WhatsappState } from "../types/widgets";
+import { isTauriRuntime, waOpenDesktop, waResyncChat } from "../lib/tauri";
+import type { WhatsappChat, WhatsappMedia, WhatsappMessage, WhatsappState } from "../types/widgets";
 
 interface PhoneWidgetProps {
   wa: WhatsappState;
@@ -43,12 +50,243 @@ interface PhoneWidgetProps {
   onSimulatePreview?: (kind: "connect" | "message" | "call") => void;
 }
 
-function initialsFromName(name: string): string {
-  const cleaned = name.replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
-  if (!cleaned) return "WA";
+function initialsFromName(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed || /^\+?[\d\s\-().]+$/.test(trimmed)) return null;
+  const cleaned = trimmed.replace(/[^\p{L}\s]/gu, " ").trim();
+  if (!cleaned) return null;
   const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   return cleaned.slice(0, 2).toUpperCase();
+}
+
+const AVATAR_TINTS = [
+  "bg-sky-500/20 text-sky-200 ring-sky-400/25",
+  "bg-indigo-500/22 text-indigo-200 ring-indigo-400/25",
+  "bg-emerald-500/20 text-emerald-200 ring-emerald-400/25",
+  "bg-amber-500/20 text-amber-200 ring-amber-400/25",
+  "bg-violet-500/22 text-violet-200 ring-violet-400/25",
+  "bg-cyan-500/20 text-cyan-200 ring-cyan-400/25",
+];
+
+function avatarTintForName(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return AVATAR_TINTS[Math.abs(hash) % AVATAR_TINTS.length];
+}
+
+function formatMediaDuration(sec?: number | null): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return "";
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+const DEFAULT_VOICE_WAVEFORM = [
+  24, 42, 68, 52, 84, 92, 64, 38, 76, 88, 56, 44, 72, 95, 80, 48, 62, 78, 54, 36, 66, 50, 34, 22,
+];
+
+function VoiceNotePlayer({
+  media,
+  privacyMode,
+}: {
+  media: WhatsappMedia;
+  privacyMode: boolean;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState<number>(media.durationSec ?? 0);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+
+  const src = useMemo(() => withRetryParam(media.url, retry), [media.url, retry]);
+  const bars =
+    media.waveform && media.waveform.length >= 8 ? media.waveform : DEFAULT_VOICE_WAVEFORM;
+
+  useEffect(() => {
+    setFailed(false);
+    setPlaying(false);
+    setLoading(false);
+    setCurrentTime(0);
+    setDuration(media.durationSec ?? 0);
+  }, [src, media.durationSec]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = rate;
+    }
+  }, [rate]);
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el || !src) return;
+    if (playing) {
+      el.pause();
+      return;
+    }
+    setFailed(false);
+    setLoading(true);
+    el.playbackRate = rate;
+    void el.play().catch(() => {
+      setLoading(false);
+      setPlaying(false);
+      setFailed(true);
+    });
+  };
+
+  const handleSeekBar = (idx: number) => {
+    const el = audioRef.current;
+    if (!el || !src) return;
+    const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+    if (total > 0) {
+      const target = (idx / bars.length) * total;
+      try {
+        el.currentTime = target;
+        setCurrentTime(target);
+      } catch {
+        // ignore if metadata not yet loaded
+      }
+    }
+    if (!playing) {
+      togglePlay();
+    }
+  };
+
+  const cycleRate = () => {
+    setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1));
+  };
+
+  const effectiveDuration = duration > 0 ? duration : media.durationSec ?? 0;
+  const progress = effectiveDuration > 0 ? Math.min(1, currentTime / effectiveDuration) : 0;
+  const timeText = playing || currentTime > 0
+    ? formatMediaDuration(currentTime)
+    : effectiveDuration > 0
+    ? formatMediaDuration(effectiveDuration)
+    : "0:00";
+
+  return (
+    <div
+      className={`flex w-[226px] items-center gap-2.5 px-1.5 py-1 ${
+        privacyMode ? "blur-[4px]" : ""
+      }`}
+    >
+      {src && (
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="none"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDuration(d);
+          }}
+          onPlaying={() => {
+            setLoading(false);
+            setPlaying(true);
+            setFailed(false);
+          }}
+          onPause={() => {
+            setPlaying(false);
+            setLoading(false);
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            setLoading(false);
+            setCurrentTime(0);
+          }}
+          onTimeUpdate={(e) => {
+            setCurrentTime(e.currentTarget.currentTime);
+          }}
+          onError={() => {
+            setLoading(false);
+            setPlaying(false);
+            setFailed(true);
+          }}
+        />
+      )}
+
+      {/* Circular Play / Pause / Retry Button */}
+      <button
+        type="button"
+        disabled={!src}
+        onClick={() => {
+          if (failed) {
+            setFailed(false);
+            setRetry((n) => n + 1);
+            window.setTimeout(() => togglePlay(), 50);
+          } else {
+            togglePlay();
+          }
+        }}
+        aria-label={playing ? "Jeda pesan suara" : "Putar pesan suara"}
+        style={{
+          background:
+            "linear-gradient(135deg, var(--t-accent) 0%, var(--t-accent-deep) 100%)",
+        }}
+        className="grid h-8.5 w-8.5 shrink-0 place-items-center rounded-full text-white shadow-[0_3px_10px_-2px_var(--t-glow)] transition-transform hover:brightness-110 active:scale-92 disabled:opacity-45"
+      >
+        {loading ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : failed ? (
+          <RefreshCw className="h-3.5 w-3.5" />
+        ) : playing ? (
+          <Pause className="h-3.5 w-3.5 fill-current" />
+        ) : (
+          <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+        )}
+      </button>
+
+      {/* Interactive Waveform + Time + Speed Pill */}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex h-6 items-center gap-[2.5px]">
+          {bars.map((amp, idx) => {
+            const filled = idx / bars.length <= progress;
+            const heightPct = Math.max(22, Math.min(100, amp));
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => handleSeekBar(idx)}
+                aria-label={`Lompat ke bagian ${idx + 1}`}
+                style={{
+                  height: `${heightPct}%`,
+                  backgroundColor: filled ? "var(--t-accent-soft)" : undefined,
+                }}
+                className={`min-w-[2.5px] flex-1 rounded-full transition-colors ${
+                  filled ? "" : "bg-white/32 hover:bg-white/55"
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between gap-1 text-[10px] text-white/65 tabular-nums">
+          <span className="inline-flex items-center gap-1">
+            <Mic className="h-2.5 w-2.5 text-[var(--t-accent-soft)]" />
+            <span>{failed ? "Gagal muat · Coba lagi" : timeText}</span>
+          </span>
+          <button
+            type="button"
+            onClick={cycleRate}
+            title="Ubah kecepatan putar"
+            className="rounded-full bg-white/[0.12] px-1.5 py-px text-[9.5px] font-bold text-white/85 transition-colors hover:bg-white/[0.22]"
+          >
+            {rate}x
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function withRetryParam(url: string, retry: number): string {
+  if (!url || retry <= 0) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}r=${retry}`;
 }
 
 function formatClockShort(ts: number): string {
@@ -94,21 +332,325 @@ function ChatAvatar({
   chat: Pick<WhatsappChat, "name" | "avatarUrl" | "isGroup">;
   sizeClass?: string;
 }) {
-  if (chat.avatarUrl) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [chat.avatarUrl]);
+
+  if (chat.avatarUrl && !failed) {
     return (
       <img
         src={chat.avatarUrl}
         alt=""
         draggable={false}
+        onError={() => setFailed(true)}
         className={`${sizeClass} shrink-0 rounded-full object-cover ring-1 ring-white/15`}
       />
     );
   }
+  const initials = initialsFromName(chat.name);
+  const tint = avatarTintForName(chat.name || "wa");
   return (
     <div
-      className={`${sizeClass} grid shrink-0 place-items-center rounded-full bg-white/[0.11] text-[11px] font-bold text-white/90 ring-1 ring-white/[0.14]`}
+      className={`${sizeClass} grid shrink-0 place-items-center rounded-full text-[11px] font-bold ring-1 ${tint}`}
     >
-      {chat.isGroup ? <Users className="h-3.5 w-3.5 text-white/80" /> : initialsFromName(chat.name)}
+      {chat.isGroup ? (
+        <Users className="h-3.5 w-3.5" />
+      ) : initials ? (
+        initials
+      ) : (
+        <User className="h-3.5 w-3.5" />
+      )}
+    </div>
+  );
+}
+
+interface LightboxMedia {
+  media: WhatsappMedia;
+  senderName: string;
+  timestamp: number;
+}
+
+function MediaMessageContent({
+  media,
+  privacyMode,
+  onOpenLightbox,
+}: {
+  media: WhatsappMedia;
+  privacyMode: boolean;
+  onOpenLightbox: () => void;
+}) {
+  const [retry, setRetry] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [playingVideo, setPlayingVideo] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+
+  const fullUrl = useMemo(() => withRetryParam(media.url, retry), [media.url, retry]);
+  const hasFullUrl = Boolean(fullUrl);
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+  }, [fullUrl]);
+
+  // 0) VOICE NOTE / AUDIO
+  if (media.kind === "audio") {
+    return <VoiceNotePlayer media={media} privacyMode={privacyMode} />;
+  }
+
+  // 1) STICKER (frameless crisp WebP)
+  if (media.kind === "sticker") {
+    const src = !failed && hasFullUrl ? fullUrl : media.previewUrl || "";
+    return (
+      <button
+        type="button"
+        onClick={onOpenLightbox}
+        title="Perbesar stiker"
+        className={`group relative block overflow-hidden rounded-[12px] p-1 transition-transform active:scale-95 ${
+          privacyMode ? "blur-[8px]" : ""
+        }`}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt="Stiker WhatsApp"
+            draggable={false}
+            onError={() => setFailed(true)}
+            className="h-[108px] w-[108px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.35)]"
+          />
+        ) : (
+          <div className="flex h-[84px] w-[84px] items-center justify-center rounded-[12px] bg-white/[0.08] text-[11px] text-white/60">
+            [Stiker]
+          </div>
+        )}
+      </button>
+    );
+  }
+
+  // 2) IMAGE / PHOTO (instant thumbnail -> smooth HD fade-in + click for Lightbox!)
+  if (media.kind === "image") {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <div
+          className={`group relative overflow-hidden rounded-[13px] bg-black/35 ${
+            privacyMode ? "blur-[8px]" : ""
+          }`}
+        >
+          {/* Blurred thumbnail shown immediately while HD photo downloads */}
+          {media.previewUrl && (!loaded || failed || !hasFullUrl) && (
+            <img
+              src={media.previewUrl}
+              alt="Pratinjau foto"
+              draggable={false}
+              className={`block max-h-[210px] w-[224px] object-cover ${
+                !failed && hasFullUrl ? "scale-[1.03] blur-[2px] brightness-90" : ""
+              }`}
+            />
+          )}
+
+          {hasFullUrl && !failed && (
+            <img
+              src={fullUrl}
+              alt={media.caption || "Foto WhatsApp"}
+              draggable={false}
+              onLoad={() => setLoaded(true)}
+              onError={() => setFailed(true)}
+              onClick={onOpenLightbox}
+              className={`block max-h-[220px] w-full max-w-[244px] cursor-pointer object-cover transition-opacity duration-200 ${
+                loaded
+                  ? "relative opacity-100"
+                  : media.previewUrl
+                  ? "absolute inset-0 h-full w-full opacity-0"
+                  : "min-h-[120px] w-[220px] opacity-0"
+              }`}
+            />
+          )}
+
+          {/* Subtle loading spinner while HD photo decrypts */}
+          {hasFullUrl && !loaded && !failed && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
+              <Loader2 className="h-5 w-5 animate-spin text-white/90 drop-shadow" />
+            </div>
+          )}
+
+          {/* Hover expand badge */}
+          {(loaded || media.previewUrl) && !failed && (
+            <button
+              type="button"
+              onClick={onOpenLightbox}
+              aria-label="Perbesar foto"
+              className="absolute top-2 right-2 grid h-7 w-7 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 hover:bg-black/75"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {/* Fallback retry pill if HD photo failed to download */}
+          {(failed || !hasFullUrl) && (
+            <div
+              className={`${
+                media.previewUrl
+                  ? "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-2"
+                  : "flex min-h-[96px] w-[210px] flex-col items-center justify-center gap-1.5 p-3"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-white/80">
+                  <ImageIcon className="h-3 w-3 shrink-0" />
+                  <span>{media.previewUrl ? "Pratinjau foto" : "Foto gagal dimuat"}</span>
+                </span>
+                {hasFullUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFailed(false);
+                      setLoaded(false);
+                      setRetry((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/18 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/28"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" />
+                    <span>Muat</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {media.caption && (
+          <div className="px-1 text-[12.5px] leading-[1.42] break-words text-white/95">
+            {media.caption}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 3) VIDEO / GIF (thumbnail + play overlay -> inline Range-streaming MP4 + Lightbox!)
+  const durationLabel = media.isGif ? "GIF" : formatMediaDuration(media.durationSec);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div
+        className={`group relative overflow-hidden rounded-[13px] bg-black/55 ${
+          privacyMode ? "blur-[8px]" : ""
+        }`}
+      >
+        {playingVideo && hasFullUrl && !failed ? (
+          <div className="relative w-[244px]">
+            <video
+              key={fullUrl}
+              src={fullUrl}
+              controls
+              autoPlay
+              playsInline
+              loop={Boolean(media.isGif)}
+              muted={Boolean(media.isGif)}
+              onLoadedData={() => setVideoReady(true)}
+              onError={() => {
+                setFailed(true);
+                setVideoReady(false);
+              }}
+              className="block max-h-[224px] w-full rounded-[13px] bg-black object-contain"
+            />
+            {!videoReady && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45">
+                <Loader2 className="h-5 w-5 animate-spin text-white" />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onOpenLightbox}
+              title="Buka layar penuh"
+              aria-label="Perbesar video"
+              className="absolute top-2 right-2 grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="relative h-[148px] w-[232px]">
+            {media.previewUrl ? (
+              <img
+                src={media.previewUrl}
+                alt="Pratinjau video"
+                draggable={false}
+                className="h-full w-full object-cover brightness-90"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-white/[0.08] to-black/60 text-white/55">
+                <Film className="h-6 w-6" />
+                <span className="text-[11px]">{media.isGif ? "GIF" : "Video WhatsApp"}</span>
+              </div>
+            )}
+
+            {/* Center Play Button */}
+            {hasFullUrl && !failed ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setVideoReady(false);
+                  setPlayingVideo(true);
+                }}
+                aria-label="Putar video"
+                className="absolute inset-0 flex items-center justify-center bg-black/22 transition-colors hover:bg-black/35"
+              >
+                <span className="grid h-11 w-11 place-items-center rounded-full border border-white/25 bg-black/60 text-white shadow-lg backdrop-blur-md transition-transform group-hover:scale-105">
+                  <Play className="ml-0.5 h-4.5 w-4.5 fill-current" />
+                </span>
+              </button>
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/55 px-3 text-center">
+                <span className="text-[11px] font-medium text-white/85">
+                  Video gagal dimuat
+                </span>
+                {hasFullUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFailed(false);
+                      setVideoReady(false);
+                      setRetry((n) => n + 1);
+                      setPlayingVideo(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10.5px] font-semibold text-white hover:bg-white/30"
+                  >
+                    <RefreshCw className="h-2.5 w-2.5" />
+                    <span>Coba lagi</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {durationLabel && (
+              <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums backdrop-blur-sm">
+                {durationLabel}
+              </span>
+            )}
+
+            {hasFullUrl && (
+              <button
+                type="button"
+                onClick={onOpenLightbox}
+                title="Perbesar video"
+                aria-label="Perbesar video"
+                className="absolute top-2 right-2 grid h-7 w-7 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 hover:bg-black/80"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {media.caption && (
+        <div className="px-1 text-[12.5px] leading-[1.42] break-words text-white/95">
+          {media.caption}
+        </div>
+      )}
     </div>
   );
 }
@@ -140,10 +682,26 @@ export function PhoneWidget({
   const [draft, setDraft] = useState("");
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [syncingMutes, setSyncingMutes] = useState(false);
+  const [syncingChat, setSyncingChat] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
 
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Close media lightbox on Escape or when switching chats
+  useEffect(() => {
+    setLightbox(null);
+  }, [selectedJid]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
 
   const activeChat = useMemo(
     () => (selectedJid ? wa.chats.find((c) => c.jid === selectedJid) ?? null : null),
@@ -180,8 +738,11 @@ export function PhoneWidget({
     }
   }, [searchOpen]);
 
+  const isOnline = wa.status === "connected";
+  const showQrScreen = wa.status === "qr" || (!isOnline && wa.chats.length === 0);
+
   const handleSubmitDraft = () => {
-    if (!selectedJid) return;
+    if (!selectedJid || !isOnline) return;
     const text = draft.trim();
     if (!text) return;
     onSendMessage(selectedJid, text);
@@ -189,8 +750,8 @@ export function PhoneWidget({
     composerRef.current?.focus();
   };
 
-  // --- STATE 1: NOT CONNECTED / QR LINKED DEVICE SCREEN ---
-  if (wa.status !== "connected") {
+  // --- STATE 1: NOT LINKED / QR SCAN SCREEN ---
+  if (showQrScreen) {
     const isQr = wa.status === "qr" && Boolean(wa.qrDataUrl);
     const isConnecting = wa.status === "connecting";
 
@@ -308,7 +869,7 @@ export function PhoneWidget({
   if (selectedJid && activeChat) {
     return (
       <div
-        className={`flex ${heightClass} w-full flex-col overflow-hidden rounded-[16px] border border-[var(--notch-border)] bg-[var(--notch-surface)] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]`}
+        className={`relative flex ${heightClass} w-full flex-col overflow-hidden rounded-[16px] border border-[var(--notch-border)] bg-[var(--notch-surface)] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]`}
       >
         {/* Contact Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
@@ -333,13 +894,32 @@ export function PhoneWidget({
                 {activeChat.name}
               </div>
               <div className="mt-0.5 text-[10.5px] text-white/55">
-                {activeChat.isGroup ? "Grup WhatsApp" : "WhatsApp terhubung"}
+                {!isOnline ? (
+                  <span className="text-amber-200/85">Offline · hanya baca</span>
+                ) : activeChat.isGroup ? (
+                  "Grup WhatsApp"
+                ) : (
+                  "WhatsApp terhubung"
+                )}
                 {activeChat.muted ? " · Dibisukan" : ""}
               </div>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSyncingChat(true);
+                void waResyncChat(activeChat.jid).catch(() => {});
+                window.setTimeout(() => setSyncingChat(false), 1200);
+              }}
+              title="Sinkron ulang foto, video & profil chat ini dari HP"
+              aria-label="Sinkron ulang chat ini"
+              className="grid h-7 w-7 place-items-center rounded-[9px] text-white/65 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingChat ? "animate-spin" : ""}`} />
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -437,23 +1017,53 @@ export function PhoneWidget({
                       </span>
                     )}
 
-                    <div
-                      style={
-                        msg.fromMe
-                          ? {
-                              backgroundColor: "var(--t-accent-bg)",
-                              borderColor: "var(--t-accent-ring)",
+                    {msg.media?.kind === "sticker" ? (
+                      <MediaMessageContent
+                        media={msg.media}
+                        privacyMode={privacyMode}
+                        onOpenLightbox={() =>
+                          setLightbox({
+                            media: msg.media!,
+                            senderName: msg.fromMe ? "Anda" : msg.senderName,
+                            timestamp: msg.timestamp,
+                          })
+                        }
+                      />
+                    ) : (
+                      <div
+                        style={
+                          msg.fromMe
+                            ? {
+                                backgroundColor: "var(--t-accent-bg)",
+                                borderColor: "var(--t-accent-ring)",
+                              }
+                            : undefined
+                        }
+                        className={`max-w-[84%] break-words rounded-[18px] text-[12.5px] leading-[1.42] ${
+                          msg.media ? "p-1.5" : "px-3.5 py-2"
+                        } ${
+                          msg.fromMe
+                            ? "rounded-br-[6px] border text-white"
+                            : "rounded-bl-[6px] bg-white/[0.09] text-white/95"
+                        } ${!msg.media && privacyMode ? "blur-[4px]" : ""}`}
+                      >
+                        {msg.media ? (
+                          <MediaMessageContent
+                            media={msg.media}
+                            privacyMode={privacyMode}
+                            onOpenLightbox={() =>
+                              setLightbox({
+                                media: msg.media!,
+                                senderName: msg.fromMe ? "Anda" : msg.senderName,
+                                timestamp: msg.timestamp,
+                              })
                             }
-                          : undefined
-                      }
-                      className={`max-w-[82%] break-words rounded-[18px] px-3.5 py-2 text-[12.5px] leading-[1.42] ${
-                        msg.fromMe
-                          ? "rounded-br-[6px] border text-white"
-                          : "rounded-bl-[6px] bg-white/[0.09] text-white/95"
-                      } ${privacyMode ? "blur-[4px]" : ""}`}
-                    >
-                      {msg.text}
-                    </div>
+                          />
+                        ) : (
+                          msg.text
+                        )}
+                      </div>
+                    )}
 
                     <span className="mt-1 px-1 text-[10px] text-white/48 tabular-nums">
                       {msg.fromMe
@@ -468,7 +1078,7 @@ export function PhoneWidget({
           <div ref={threadEndRef} />
         </div>
 
-        {/* Bottom Pill Message Composer (matching Reference Phone UI) */}
+        {/* Bottom Pill Message Composer (disabled cleanly while offline) */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -480,17 +1090,22 @@ export function PhoneWidget({
             ref={composerRef}
             type="text"
             value={draft}
+            disabled={!isOnline}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Pesan..."
+            placeholder={
+              isOnline ? "Pesan..." : "Offline — menunggu koneksi internet..."
+            }
             aria-label={`Kirim pesan ke ${activeChat.name}`}
-            className="h-9 flex-1 rounded-full border border-white/[0.11] bg-white/[0.06] px-4 text-[12.5px] text-white placeholder:text-white/45 focus:border-[var(--t-accent-ring)] focus:outline-none"
+            className={`h-9 flex-1 rounded-full border border-white/[0.11] bg-white/[0.06] px-4 text-[12.5px] text-white placeholder:text-white/45 focus:border-[var(--t-accent-ring)] focus:outline-none ${
+              !isOnline ? "cursor-not-allowed opacity-55" : ""
+            }`}
           />
           <button
             type="submit"
-            disabled={!draft.trim()}
+            disabled={!isOnline || !draft.trim()}
             aria-label="Kirim pesan"
             style={
-              draft.trim()
+              isOnline && draft.trim()
                 ? {
                     background:
                       "linear-gradient(135deg, var(--t-accent) 0%, var(--t-accent-deep) 100%)",
@@ -498,7 +1113,7 @@ export function PhoneWidget({
                 : undefined
             }
             className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-all active:scale-90 ${
-              draft.trim()
+              isOnline && draft.trim()
                 ? "text-white shadow-[0_3px_10px_-2px_var(--t-glow)] hover:brightness-110"
                 : "bg-white/[0.08] text-white/38"
             }`}
@@ -506,26 +1121,112 @@ export function PhoneWidget({
             <ArrowUp className="h-4 w-4 stroke-[2.4]" />
           </button>
         </form>
+
+        {/* In-App Media Lightbox Viewer (Photo / Video / Sticker) */}
+        {lightbox && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Penampil media WhatsApp"
+            onClick={() => setLightbox(null)}
+            className="absolute inset-0 z-30 flex flex-col bg-black/90 p-3 backdrop-blur-md"
+          >
+            <div
+              className="mb-2 flex shrink-0 items-center justify-between gap-2"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="min-w-0">
+                <div className="truncate text-[12.5px] font-bold text-white">
+                  {lightbox.senderName}
+                </div>
+                <div className="text-[10px] text-white/55 tabular-nums">
+                  {formatDayDivider(lightbox.timestamp)} · {formatClockShort(lightbox.timestamp)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightbox(null)}
+                aria-label="Tutup penampil media"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/22"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[12px]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {lightbox.media.kind === "video" && lightbox.media.url ? (
+                <video
+                  src={lightbox.media.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  loop={Boolean(lightbox.media.isGif)}
+                  className="max-h-full max-w-full rounded-[10px] bg-black object-contain"
+                />
+              ) : (
+                <img
+                  src={lightbox.media.url || lightbox.media.previewUrl || ""}
+                  alt={lightbox.media.caption || "Media WhatsApp"}
+                  className="max-h-full max-w-full rounded-[10px] object-contain"
+                />
+              )}
+            </div>
+
+            {lightbox.media.caption && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-2 max-h-[60px] shrink-0 overflow-y-auto rounded-[10px] bg-white/[0.08] px-3 py-1.5 text-center text-[11.5px] leading-snug text-white/90"
+              >
+                {lightbox.media.caption}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
-  // --- STATE 3: CONNECTED -> CONVERSATIONS LIST ---
+  // --- STATE 3: CONNECTED OR OFFLINE CACHED -> CONVERSATIONS LIST ---
   return (
     <div className={`flex ${heightClass} w-full flex-col gap-2 overflow-hidden`}>
       {/* Top Status Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 rounded-[10px] border border-white/[0.09] bg-white/[0.045] px-2.5 py-1">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]" />
-          <span className="truncate text-[11.5px] font-semibold text-white">
-            {wa.accountName || "WhatsApp"}
-          </span>
-          {wa.phoneNumber && (
-            <span className="hidden truncate text-[10.5px] text-white/50 sm:inline tabular-nums">
-              · {wa.phoneNumber}
+        {isOnline ? (
+          <div className="flex min-w-0 items-center gap-2 rounded-[10px] border border-white/[0.09] bg-white/[0.045] px-2.5 py-1">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]" />
+            <span className="truncate text-[11.5px] font-semibold text-white">
+              {wa.accountName || "WhatsApp"}
             </span>
-          )}
-        </div>
+            {wa.phoneNumber && (
+              <span className="hidden truncate text-[10.5px] text-white/50 sm:inline tabular-nums">
+                · {wa.phoneNumber}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-1.5 rounded-[10px] border border-amber-400/28 bg-amber-500/12 px-2.5 py-1">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full bg-amber-400 ${
+                wa.status === "connecting" ? "animate-pulse" : ""
+              }`}
+            />
+            <span className="truncate text-[11px] font-semibold text-amber-100">
+              {wa.status === "connecting" ? "Offline · Menghubungkan..." : "Offline"}
+            </span>
+            {wa.status === "disconnected" && (
+              <button
+                type="button"
+                onClick={onConnect}
+                className="ml-1 rounded-full bg-amber-400/25 px-2 py-px text-[10px] font-bold text-amber-50 hover:bg-amber-400/38"
+              >
+                Sambungkan
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-1">
           {!inTauri && onSimulatePreview && (
@@ -586,7 +1287,7 @@ export function PhoneWidget({
               onSyncMutes();
               window.setTimeout(() => setSyncingMutes(false), 900);
             }}
-            title="Sinkron ulang daftar mute & arsip dari WhatsApp"
+            title="Sinkron ulang mute, arsip & foto profil WhatsApp"
             aria-label="Sinkron mute WhatsApp"
             className="grid h-7 w-7 place-items-center rounded-[9px] border border-white/[0.09] bg-white/[0.045] text-white/70 transition-all hover:bg-white/[0.1] hover:text-white active:scale-95"
           >
@@ -661,6 +1362,16 @@ export function PhoneWidget({
           </button>
         </div>
       </div>
+
+      {/* Offline Read-Only Notice Strip */}
+      {!isOnline && (
+        <div className="flex shrink-0 items-center gap-2 rounded-[10px] border border-amber-400/20 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-100/90">
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span className="truncate">
+            Mode offline · menampilkan chat &amp; media tersimpan (otomatis terhubung saat online)
+          </span>
+        </div>
+      )}
 
       {/* Inline Confirm Logout Strip */}
       {confirmLogout && (

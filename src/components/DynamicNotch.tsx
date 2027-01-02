@@ -7,6 +7,8 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CloudSun,
   Download,
@@ -26,7 +28,6 @@ import {
   SkipBack,
   SkipForward,
   Smartphone,
-  SquareDashed,
   Timer,
   Video,
   Volume2,
@@ -67,6 +68,7 @@ import {
   listenDownloadState,
   listenMediaState,
   listenNotchState,
+  listenNotchTucked,
   listenWaError,
   listenWaIncomingCall,
   listenWaIncomingMessage,
@@ -90,11 +92,13 @@ import {
   saveWorkspaceData,
   setAutoShowPopout,
   setNotchAlertHeight,
+  setNotchAutoHideTop,
   setNotchExpanded,
   setNotchHoverAutoOpen,
   setNotchInputLock,
   setNotchPanelHeight,
   setNotchPinned,
+  setNotchTucked,
   toggleBluetoothDevice,
   toggleBluetoothPower,
   waConnect,
@@ -304,6 +308,14 @@ function BtIcon({ kind }: { kind: BluetoothDeviceKind }) {
 export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void } = {}) {
   const [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [tucked, setTucked] = useState(false);
+  const [autoHideTop, setAutoHideTop] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sela_notch_auto_hide_top_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [hoverAutoOpen, setHoverAutoOpen] = useState(true);
   const [privacyMode, setPrivacyMode] = useState(false);
   const [glassMode, setGlassMode] = useState(false);
@@ -595,7 +607,7 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
     void listenWaState((fresh) => {
       if (!active) return;
       setWa(fresh);
-      if (fresh.status !== "connected") {
+      if (fresh.status === "qr" || fresh.chats.length === 0) {
         setWaSelectedJid(null);
       }
     }).then((fn) => {
@@ -684,21 +696,34 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
     }
   }, [workspace.tasks, nowMs, reminderNotifEnabled, showToast]);
 
-  // Listen to native Rust 20ms cursor hit-test events in Tauri runtime
+  // Listen to native Rust 25ms cursor hit-test events in Tauri runtime
   useEffect(() => {
     if (!inTauri) return;
     let active = true;
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
 
     void listenNotchState((nextExpanded) => {
       if (active) setExpanded(nextExpanded);
     }).then((fn) => {
-      unlisten = fn;
+      if (active) unlisteners.push(fn);
+      else fn();
+    });
+
+    void listenNotchTucked((nextTucked) => {
+      if (!active) return;
+      setTucked(nextTucked);
+      if (nextTucked) {
+        setPinned(false);
+        setExpanded(false);
+      }
+    }).then((fn) => {
+      if (active) unlisteners.push(fn);
+      else fn();
     });
 
     return () => {
       active = false;
-      if (unlisten) unlisten();
+      unlisteners.forEach((fn) => fn());
     };
   }, [inTauri]);
 
@@ -709,6 +734,10 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
   useEffect(() => {
     void setNotchHoverAutoOpen(hoverAutoOpen);
   }, [hoverAutoOpen]);
+
+  useEffect(() => {
+    void setNotchAutoHideTop(autoHideTop);
+  }, [autoHideTop]);
 
   useEffect(() => {
     void setAutoShowPopout(autoShowPopout);
@@ -848,12 +877,16 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
   }, []);
 
   // Browser preview hover handlers
+  const isTucked = !expanded && (tucked || autoHideTop);
+
   const handleContainerMouseEnter = () => {
     if (inTauri) return;
     if (browserCloseTimerRef.current) {
       window.clearTimeout(browserCloseTimerRef.current);
       browserCloseTimerRef.current = null;
     }
+    // If manually tucked (autoHideTop off), wait for click on the top handle instead of popping open on brush
+    if (tucked && !autoHideTop) return;
     if (hoverAutoOpen) setExpanded(true);
   };
 
@@ -870,8 +903,12 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
   };
 
   const handlePillClick = () => {
+    setTucked(false);
     setExpanded(true);
-    if (inTauri) void setNotchExpanded(true);
+    if (inTauri) {
+      void setNotchTucked(false);
+      void setNotchExpanded(true);
+    }
   };
 
   const handleCollapseNow = () => {
@@ -881,6 +918,34 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
       void setNotchPinned(false);
       void setNotchExpanded(false);
     }
+  };
+
+  const handleTuckUp = () => {
+    setPinned(false);
+    setExpanded(false);
+    setTucked(true);
+    if (inTauri) {
+      void setNotchPinned(false);
+      void setNotchExpanded(false);
+      void setNotchTucked(true);
+    }
+  };
+
+  const handleToggleAutoHideTop = () => {
+    setAutoHideTop((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sela_notch_auto_hide_top_v1", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      if (!next) {
+        setTucked(false);
+        if (inTauri) void setNotchTucked(false);
+      }
+      showToast(next ? "Otomatis sembunyi ke atas aktif" : "Otomatis sembunyi ke atas mati");
+      return next;
+    });
   };
 
   const handleFocusCapture = (e: React.FocusEvent) => {
@@ -1591,17 +1656,26 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
     "--t-accent-text": themePalette.accentText,
   } as React.CSSProperties;
 
+  const hasTuckActivity =
+    (activeMedia.hasSession && activeMedia.isPlaying) ||
+    timer.anyRunning ||
+    hasLiveDownload ||
+    urgentTask !== null ||
+    waHasActionableUnread;
+
   return (
     <div
       style={notchThemeVars}
-      className="flex w-full flex-col items-center bg-transparent pt-[14px]"
+      className={`flex w-full flex-col items-center bg-transparent transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isTucked ? "pt-0" : "pt-[14px]"
+      }`}
     >
       {/* Persistent hidden YouTube Audio host (keeps playing across tab switches & collapsed pill!) */}
       {ytPlayer.iframeSrc && (
         <iframe
           ref={ytPlayer.iframeRef}
           key={`${ytPlayer.currentTrack?.videoId}-${ytPlayer.playNonce}`}
-          title="Orbit Notch YouTube Audio"
+          title="Sela Notch YouTube Audio"
           src={ytPlayer.iframeSrc}
           allow="autoplay; encrypted-media"
           referrerPolicy="strict-origin-when-cross-origin"
@@ -1643,9 +1717,40 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                   ? "notch-morph--expanded notch-morph--expanded-live"
                   : "notch-morph--expanded"
               }${glassMode ? " notch-morph--expanded-glass" : ""}`
+            : isTucked
+            ? "notch-morph--tucked"
             : "notch-morph--collapsed"
         }`}
       >
+        {/* Ultra-slim Top-Bezel Grab Handle when tucked upward */}
+        {isTucked && (
+          <button
+            type="button"
+            onClick={handlePillClick}
+            title="Klik untuk memunculkan Sela Notch"
+            aria-label="Munculkan Sela Notch"
+            className="relative z-[4] flex h-full w-full cursor-pointer items-center justify-center bg-transparent"
+          >
+            <span
+              style={
+                hasTuckActivity
+                  ? {
+                      backgroundColor: "var(--t-accent-soft)",
+                      boxShadow: "0 0 8px var(--t-accent)",
+                    }
+                  : undefined
+              }
+              className={`notch-tuck-idle h-[2.5px] w-9 rounded-full ${
+                hasTuckActivity ? "animate-pulse" : "bg-white/35"
+              }`}
+            />
+            <span className="notch-tuck-hover pointer-events-none absolute inset-0 flex items-center justify-center gap-1 text-[10px] font-semibold tracking-[0.02em] text-white/90">
+              <ChevronDown className="h-3 w-3 text-[var(--t-accent-soft)]" />
+              <span>Sela Notch</span>
+            </span>
+          </button>
+        )}
+
         {/* Collapsed Floating Capsule Content — Live Activity (Download / Task Reminder) or Media + Clock */}
         <div
           role="button"
@@ -1654,9 +1759,9 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
             if (e.key === "Enter" || e.key === " ") handlePillClick();
           }}
           aria-label="Buka Ringkasan Notch"
-          tabIndex={expanded ? -1 : 0}
+          tabIndex={expanded || isTucked ? -1 : 0}
           className={`notch-pill-layer cursor-pointer ${
-            expanded ? "notch-pill-layer--hidden" : "notch-pill-layer--visible"
+            expanded || isTucked ? "notch-pill-layer--hidden" : "notch-pill-layer--visible"
           }`}
         >
           {hasLiveDownload ? (
@@ -1944,11 +2049,18 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                   Live
                 </span>
               )}
-              {activeTab === "phone" && wa.status === "connected" && !toast && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-medium text-white/70">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  Terhubung
-                </span>
+              {activeTab === "phone" && !toast && (
+                wa.status === "connected" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-medium text-white/70">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    Terhubung
+                  </span>
+                ) : wa.chats.length > 0 && wa.status !== "qr" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                    Offline
+                  </span>
+                ) : null
               )}
               {toast && (
                 <span
@@ -1996,66 +2108,27 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                   <Settings className="h-3.5 w-3.5" />
                 </button>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setPrivacyMode((v) => !v)}
-                    title={privacyMode ? "Matikan mode privasi" : "Mode privasi"}
-                    aria-label="Mode privasi"
-                    style={
-                      privacyMode
-                        ? { backgroundColor: "var(--t-accent-bg)", color: "var(--t-accent-text)" }
-                        : undefined
-                    }
-                    className={`grid h-6 w-6 place-items-center rounded-md transition-all active:scale-90 ${
-                      privacyMode ? "" : "text-white/60 hover:bg-white/10 hover:text-white"
-                    }`}
-                  >
-                    {privacyMode ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleFocus();
-                      showToast(!focusMode ? "Fokus aktif" : "Fokus mati");
-                    }}
-                    title="Mode Fokus cepat"
-                    aria-label="Mode Fokus cepat"
-                    style={
-                      focusMode
-                        ? { backgroundColor: "var(--t-accent-bg)", color: "var(--t-accent-text)" }
-                        : undefined
-                    }
-                    className={`grid h-6 w-6 place-items-center rounded-md transition-all active:scale-90 ${
-                      focusMode ? "" : "text-white/60 hover:bg-white/10 hover:text-white"
-                    }`}
-                  >
-                    <Moon className="h-3.5 w-3.5" />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => setPrivacyMode((v) => !v)}
+                  title={privacyMode ? "Matikan mode privasi" : "Mode privasi"}
+                  aria-label="Mode privasi"
+                  style={
+                    privacyMode
+                      ? { backgroundColor: "var(--t-accent-bg)", color: "var(--t-accent-text)" }
+                      : undefined
+                  }
+                  className={`grid h-6 w-6 place-items-center rounded-md transition-all active:scale-90 ${
+                    privacyMode ? "" : "text-white/60 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {privacyMode ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => setGlassMode((v) => !v)}
-                title={glassMode ? "Mode gelap solid" : "Mode kaca transparan"}
-                aria-label="Mode transparansi"
-                style={
-                  glassMode
-                    ? { backgroundColor: "var(--t-accent-bg)", color: "var(--t-accent-text)" }
-                    : undefined
-                }
-                className={`grid h-6 w-6 place-items-center rounded-md transition-all active:scale-90 ${
-                  glassMode ? "" : "text-white/60 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <SquareDashed className="h-3.5 w-3.5" />
-              </button>
 
               <button
                 type="button"
@@ -2081,6 +2154,16 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                 }`}
               >
                 <Pin className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTuckUp}
+                title="Sembunyikan ke tepi atas layar"
+                aria-label="Sembunyikan ke atas"
+                className="grid h-6 w-6 place-items-center rounded-md text-white/60 transition-all hover:bg-white/10 hover:text-white active:scale-90"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
               </button>
             </div>
           </header>
@@ -2711,6 +2794,7 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                 glassMode={glassMode}
                 adaptiveTheme={adaptiveTheme}
                 hoverAutoOpen={hoverAutoOpen}
+                autoHideTop={autoHideTop}
                 autoShowPopout={autoShowPopout}
                 livePillNotif={downloadNotifEnabled && reminderNotifEnabled}
                 waNotifEnabled={waNotifEnabled}
@@ -2735,6 +2819,7 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                   });
                 }}
                 onToggleHoverAutoOpen={() => setHoverAutoOpen((v) => !v)}
+                onToggleAutoHideTop={handleToggleAutoHideTop}
                 onToggleAutoShowPopout={() => setAutoShowPopoutState((v) => !v)}
                 onToggleLivePillNotif={() => {
                   const next = !(downloadNotifEnabled && reminderNotifEnabled);
@@ -2744,10 +2829,12 @@ export function DynamicNotch({ onPreviewPopout }: { onPreviewPopout?: () => void
                 onToggleWaNotif={handleToggleWaNotif}
                 onToggleWaMuteGroups={handleToggleWaMuteGroups}
                 onRecenterNotch={() => {
+                  setTucked(false);
                   void recenterNotch();
                   showToast("Posisi direset ke tengah atas");
                 }}
                 onCollapseNow={handleCollapseNow}
+                onTuckUp={handleTuckUp}
                 onNotify={showToast}
               />
             )}

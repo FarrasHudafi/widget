@@ -716,6 +716,13 @@ export function NowPlayingCard({
       ? findActiveLyricIndex(lyrics.synced, smoothPos)
       : -1;
 
+  const hasScrollableLyrics = Boolean(
+    media.hasSession &&
+      !lyricsLoading &&
+      lyrics &&
+      (lyrics.synced.length > 0 || lyrics.plain.length > 0)
+  );
+
   // Measure actual pop-out card height via ResizeObserver so it NEVER clips (settings/lyrics/video/compact)
   useEffect(() => {
     if (variant !== "popout") return;
@@ -736,7 +743,7 @@ export function NowPlayingCard({
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [variant, compact, drawerMode, showSettings]);
+  }, [variant, compact, drawerMode, showSettings, hasScrollableLyrics]);
 
   // Sync Win32 DWM 60fps Live Video Thumbnail ONLY when in "mirror" mode
   useEffect(() => {
@@ -833,8 +840,16 @@ export function NowPlayingCard({
     borderColor: palette.rim,
   };
 
-  const renderLyricsViewport = (heightClass: string, large = false) => {
+  const renderLyricsViewport = (heightClass: string, large = false, compactInline = false) => {
     if (!media.hasSession) {
+      if (compactInline) {
+        return (
+          <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.04] px-3 py-2 text-[11px] text-white/55">
+            <MicVocal className="h-3 w-3 shrink-0 text-[#fda4bf]/75" />
+            <span className="truncate">Putar lagu di Spotify / YouTube untuk melihat lirik live</span>
+          </div>
+        );
+      }
       return (
         <div className={`flex ${heightClass} items-center justify-center text-[12.5px] text-white/45`}>
           Putar lagu di Spotify / YouTube untuk melihat lirik live
@@ -843,6 +858,14 @@ export function NowPlayingCard({
     }
 
     if (lyricsLoading) {
+      if (compactInline) {
+        return (
+          <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.04] px-3 py-2 text-[11.5px] text-white/65">
+            <RefreshCw className="h-3 w-3 shrink-0 animate-spin text-[#fda4bf]" />
+            <span>Mencari lirik sinkron...</span>
+          </div>
+        );
+      }
       return (
         <div className={`flex ${heightClass} items-center justify-center gap-2 text-[13px] text-white/60`}>
           <RefreshCw className="h-4 w-4 animate-spin text-[#fda4bf]" />
@@ -852,6 +875,24 @@ export function NowPlayingCard({
     }
 
     if (lyrics?.status === "instrumental") {
+      if (compactInline) {
+        return (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.04] px-3 py-2 text-[11.5px] text-white/65">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <MicVocal className="h-3 w-3 shrink-0 text-[#fda4bf]/75" />
+              <span className="truncate">♪ Lagu instrumental</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadLyrics(true)}
+              className="flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10.5px] font-medium text-white/80 transition-colors hover:bg-white/18"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Cari ulang
+            </button>
+          </div>
+        );
+      }
       return (
         <div className={`flex ${heightClass} items-center justify-center text-[15px] font-medium text-white/65`}>
           ♪ Instrumental ♪
@@ -902,7 +943,11 @@ export function NowPlayingCard({
 
     if (lyrics && lyrics.plain.length > 0) {
       return (
-        <div className={`lyrics-fade-mask lyrics-scroll ${heightClass} overflow-y-auto px-2.5 py-6 text-center`}>
+        <div
+          className={`lyrics-fade-mask lyrics-scroll ${heightClass} overflow-y-auto px-2.5 ${
+            large && compact ? "pt-12 pb-6" : "py-6"
+          } text-center`}
+        >
           <div className={`flex flex-col ${large ? "gap-2.5" : "gap-1.5"}`}>
             {lyrics.plain.map((line, idx) => (
               <p
@@ -920,12 +965,15 @@ export function NowPlayingCard({
     }
 
     return (
-      <div className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-[11.5px] text-white/55">
-        <span>Lirik tidak tersedia untuk media ini</span>
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.04] px-3 py-2 text-[11.5px] text-white/55">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <MicVocal className="h-3 w-3 shrink-0 text-[#fda4bf]/70" />
+          <span className="truncate">Lirik tidak tersedia untuk media ini</span>
+        </span>
         <button
           type="button"
           onClick={() => void loadLyrics(true)}
-          className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10.5px] font-medium text-white/80 transition-colors hover:bg-white/18"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10.5px] font-medium text-white/80 transition-colors hover:bg-white/18"
         >
           <RefreshCw className="h-3 w-3" />
           Cari ulang
@@ -2022,75 +2070,180 @@ export function NowPlayingCard({
                 onDoubleClick={() => {
                   if (compact) void handleToggleCompact();
                 }}
-                className={compact ? "relative" : "mt-0.5 border-t border-white/10 pt-2"}
+                className={
+                  compact
+                    ? hasScrollableLyrics
+                      ? "relative"
+                      : "flex flex-col gap-2"
+                    : "mt-0.5 border-t border-white/10 pt-2"
+                }
               >
                 {compact ? (
-                  <div
-                    data-tauri-drag-region
-                    className="absolute inset-x-0 top-0 z-10 flex cursor-grab items-center justify-between gap-2 rounded-t-[14px] bg-gradient-to-b from-black/70 via-black/35 to-transparent px-2.5 pt-1.5 pb-4 opacity-50 transition-opacity duration-200 hover:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
-                  >
+                  hasScrollableLyrics ? (
                     <div
                       data-tauri-drag-region
-                      className="pointer-events-none flex min-w-0 items-center gap-1.5"
+                      className="absolute inset-x-0 top-0 z-10 flex cursor-grab items-center justify-between gap-2 rounded-t-[14px] bg-gradient-to-b from-black/75 via-black/40 to-transparent px-2.5 pt-1.5 pb-4 opacity-50 transition-opacity duration-200 hover:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
                     >
-                      <MicVocal className="h-3 w-3 shrink-0 text-[#fda4bf]" />
-                      <span className="truncate text-[11px] font-medium text-white/88">
-                        {media.title}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-0.5" onMouseDown={stopDrag}>
-                      <button
-                        type="button"
-                        disabled={!media.hasSession}
-                        onClick={onPlayPause}
-                        title={media.isPlaying ? "Jeda" : "Putar"}
-                        aria-label={media.isPlaying ? "Jeda" : "Putar"}
-                        className="grid h-6 w-6 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                      <div
+                        data-tauri-drag-region
+                        className="pointer-events-none flex min-w-0 items-center gap-1.5"
                       >
-                        {media.isPlaying ? (
-                          <Pause className="h-3 w-3 fill-current" />
+                        <MicVocal className="h-3 w-3 shrink-0 text-[#fda4bf]" />
+                        <span className="truncate text-[11px] font-medium text-white/88">
+                          {media.title}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5" onMouseDown={stopDrag}>
+                        <button
+                          type="button"
+                          disabled={!media.hasSession}
+                          onClick={onPlayPause}
+                          title={media.isPlaying ? "Jeda" : "Putar"}
+                          aria-label={media.isPlaying ? "Jeda" : "Putar"}
+                          className="grid h-6 w-6 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                        >
+                          {media.isPlaying ? (
+                            <Pause className="h-3 w-3 fill-current" />
+                          ) : (
+                            <Play className="h-3 w-3 ml-0.5 fill-current" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleVideo}
+                          title="Pindah ke video saja"
+                          aria-label="Video saja"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
+                        >
+                          <Tv className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void loadLyrics(true)}
+                          title="Muat ulang lirik"
+                          aria-label="Muat ulang lirik"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleCompact}
+                          title="Tampilkan kontrol atas kembali"
+                          aria-label="Perbesar widget"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/85 hover:bg-white/18 hover:text-white"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleClose()}
+                          title="Tutup widget"
+                          aria-label="Tutup widget"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Clean normal-flow Mini Player bar when lyrics are unavailable/loading/instrumental — ZERO overlap! */
+                    <div
+                      data-tauri-drag-region
+                      className="flex cursor-grab items-center justify-between gap-2 px-1 pt-0.5 active:cursor-grabbing"
+                    >
+                      <div
+                        data-tauri-drag-region
+                        className="pointer-events-none flex min-w-0 flex-1 items-center gap-2"
+                      >
+                        {displayThumbnail ? (
+                          <img
+                            src={displayThumbnail}
+                            alt="Album cover"
+                            draggable={false}
+                            className="h-7 w-7 shrink-0 rounded-[7px] object-cover ring-1 ring-white/15"
+                          />
                         ) : (
-                          <Play className="h-3 w-3 ml-0.5 fill-current" />
+                          <DefaultPlanetArt className="h-7 w-7 rounded-[7px]" />
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleToggleVideo}
-                        title="Pindah ke video saja"
-                        aria-label="Video saja"
-                        className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
-                      >
-                        <Tv className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void loadLyrics(true)}
-                        title="Muat ulang lirik"
-                        aria-label="Muat ulang lirik"
-                        className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleToggleCompact}
-                        title="Tampilkan kontrol atas kembali"
-                        aria-label="Perbesar widget"
-                        className="grid h-6 w-6 place-items-center rounded-full text-white/85 hover:bg-white/18 hover:text-white"
-                      >
-                        <Maximize2 className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleClose()}
-                        title="Tutup widget"
-                        aria-label="Tutup widget"
-                        className="grid h-6 w-6 place-items-center rounded-full text-white/75 hover:bg-white/16 hover:text-white"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12px] font-semibold leading-tight text-white">
+                            {media.title}
+                          </div>
+                          <div className="truncate text-[10px] leading-tight text-white/55">
+                            {media.artist || media.album || media.sourceApp}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-0.5" onMouseDown={stopDrag}>
+                        <button
+                          type="button"
+                          disabled={!media.hasSession}
+                          onClick={onPrev}
+                          title="Lagu sebelumnya"
+                          aria-label="Lagu sebelumnya"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/12 hover:text-white disabled:opacity-35"
+                        >
+                          <SkipBack className="h-3 w-3 fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!media.hasSession}
+                          onClick={onPlayPause}
+                          title={media.isPlaying ? "Jeda" : "Putar"}
+                          aria-label={media.isPlaying ? "Jeda" : "Putar"}
+                          className="grid h-7 w-7 place-items-center rounded-full bg-white text-[#1a1017] shadow-sm transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
+                        >
+                          {media.isPlaying ? (
+                            <Pause className="h-3.5 w-3.5 fill-current" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 ml-0.5 fill-current" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!media.hasSession}
+                          onClick={onNext}
+                          title="Lagu berikutnya"
+                          aria-label="Lagu berikutnya"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/12 hover:text-white disabled:opacity-35"
+                        >
+                          <SkipForward className="h-3 w-3 fill-current" />
+                        </button>
+
+                        <span className="mx-1 h-3.5 w-px bg-white/12" aria-hidden="true" />
+
+                        <button
+                          type="button"
+                          onClick={handleToggleVideo}
+                          title="Pindah ke video saja"
+                          aria-label="Video saja"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition-colors hover:bg-white/14 hover:text-white"
+                        >
+                          <Tv className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleCompact}
+                          title="Tampilkan kontrol atas kembali"
+                          aria-label="Perbesar widget"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/16 hover:text-white"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleClose()}
+                          title="Tutup widget"
+                          aria-label="Tutup widget"
+                          className="grid h-6 w-6 place-items-center rounded-full text-white/70 transition-colors hover:bg-white/14 hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )
                 ) : (
                   <div className="mb-1 flex items-center justify-between px-1">
                     <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.06em] text-white/55 uppercase">
@@ -2110,7 +2263,11 @@ export function NowPlayingCard({
                     </button>
                   </div>
                 )}
-                {renderLyricsViewport(compact ? "h-[256px]" : "h-[236px]", true)}
+                {renderLyricsViewport(
+                  compact ? "h-[256px]" : "h-[236px]",
+                  true,
+                  compact && !hasScrollableLyrics
+                )}
               </div>
             )}
           </div>

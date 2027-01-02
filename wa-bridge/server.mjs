@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import readline from "node:readline";
 import pino from "pino";
@@ -6,6 +8,8 @@ import QRCode from "qrcode";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadContentFromMessage,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   isJidBroadcast,
   isJidGroup,
@@ -18,11 +22,25 @@ import makeWASocket, {
 const DATA_DIR = process.argv[2] || path.join(process.cwd(), ".wa-data");
 const AUTH_DIR = path.join(DATA_DIR, "auth");
 const STORE_PATH = path.join(DATA_DIR, "store.json");
+const AVATARS_DIR = path.join(DATA_DIR, "avatars");
+const MEDIA_DIR = path.join(DATA_DIR, "media");
+const MEDIA_META_DIR = path.join(DATA_DIR, "media-meta");
 
 const MAX_CHATS = 60;
 const MAX_MESSAGES_PER_CHAT = 70;
+const MAX_MEDIA_CACHE_BYTES = 160 * 1024 * 1024; // 160 MB disk cache cap
+const MAX_MEDIA_CACHE_FILES = 240;
+const AVATAR_REFRESH_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const AVATAR_RETRY_COOLDOWN_MS = 25 * 60 * 1000; // 25 minutes for contacts without photo
 
 fs.mkdirSync(AUTH_DIR, { recursive: true });
+fs.mkdirSync(AVATARS_DIR, { recursive: true });
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+fs.mkdirSync(MEDIA_META_DIR, { recursive: true });
+
+// Random per-session token securing the loopback-only media/avatar HTTP server
+const MEDIA_TOKEN = crypto.randomBytes(20).toString("hex");
+let mediaBaseUrl = "";
 
 // Keep stdout 100% reserved for single-line JSON protocol frames
 const silentLogger = pino({ level: "silent" });
@@ -52,10 +70,10 @@ let socketGeneration = 0;
 
 // Lightweight persisted store
 const store = {
-  contacts: {}, // jid -> { name, notify, avatarUrl }
+  contacts: {}, // jid -> { name, notify, avatarUrl, avatarFile, avatarCheckedAt, avatarFailedAt }
   aliases: {}, // lid -> pn jid
   chats: {}, // canonicalJid -> { jid, name, isGroup, unreadCount, lastMessage, lastTimestamp, lastFromMe, avatarUrl }
-  messages: {}, // canonicalJid -> Array<{ id, jid, fromMe, senderName, text, timestamp, status, rawKey }>
+  messages: {}, // canonicalJid -> Array<{ id, jid, fromMe, senderName, text, timestamp, status, rawKey, media? }>
   mutes: {}, // canonicalJid -> number (-1 = forever, >0 = unix ms expiry)
   archives: {}, // canonicalJid -> boolean
   mutesHydrated: false,
@@ -63,6 +81,118 @@ const store = {
 
 let saveTimer = null;
 let stateEmitTimer = null;
+
+function sha1Hex(input) {
+  return crypto.createHash("sha1").update(String(input)).digest("hex").slice(0, 20);
+}
+
+function safeIdForFilename(id) {
+  const cleaned = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
+  if (cleaned.length >= 6 && cleaned.length <= 64) return cleaned;
+  return sha1Hex(id || Math.random().toString());
+}
+
+function extFromMime(mimeType, kind) {
+  const m = String(mimeType || "").toLowerCase().split(";")[0].trim();
+  if (m === "image/png") return "png";
+  if (m === "image/webp") return "webp";
+  if (m === "image/gif") return "gif";
+  if (m === "image/jpeg" || m === "image/jpg") return "jpg";
+  if (m === "video/mp4") return "mp4";
+  if (m === "video/webm") return "webm";
+  if (m === "video/quicktime") return "mov";
+  if (m === "audio/ogg" || m === "application/ogg") return "ogg";
+  if (m === "audio/mpeg" || m === "audio/mp3") return "mp3";
+  if (m === "audio/mp4" || m === "audio/aac" || m === "audio/m4a" || m === "audio/x-m4a") {
+    return "m4a";
+  }
+  if (m === "audio/wav" || m === "audio/x-wav") return "wav";
+  if (m === "audio/webm") return "webm";
+  if (kind === "video") return "mp4";
+  if (kind === "sticker") return "webp";
+  if (kind === "audio") return "ogg";
+  return "jpg";
+}
+
+function mimeFromExt(ext) {
+  switch (String(ext || "").toLowerCase()) {
+    case "png":
+      return "image/png";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "mp4":
+      return "video/mp4";
+    case "webm":
+      return "video/webm";
+    case "mov":
+      return "video/quicktime";
+    case "ogg":
+      return "audio/ogg";
+    case "mp3":
+      return "audio/mpeg";
+    case "m4a":
+      return "audio/mp4";
+    case "wav":
+      return "audio/wav";
+    default:
+      return "image/jpeg";
+  }
+}
+
+function toBufferSafe(val) {
+  if (!val) return null;
+  if (Buffer.isBuffer(val)) return val;
+  if (val instanceof Uint8Array) return Buffer.from(val);
+  if (typeof val === "string") {
+    try {
+      return Buffer.from(val, "base64");
+    } catch {
+      return null;
+    }
+  }
+  if (typeof val === "object") {
+    if (val.type === "Buffer" && Array.isArray(val.data)) {
+      return Buffer.from(val.data);
+    }
+    const keys = Object.keys(val);
+    if (keys.length > 0 && keys.every((k) => /^\d+$/.test(k))) {
+      const arr = new Uint8Array(keys.length);
+      for (let i = 0; i < keys.length; i++) arr[i] = val[i] & 0xff;
+      return Buffer.from(arr);
+    }
+  }
+  return null;
+}
+
+function makeThumbnailDataUrl(rawThumb, mime = "image/jpeg") {
+  const buf = toBufferSafe(rawThumb);
+  if (!buf || buf.length < 32 || buf.length > 48_000) return null;
+  return `data:${mime};base64,${buf.toString("base64")}`;
+}
+
+function buildAvatarHttpUrl(fileName, versionTs = 0) {
+  if (!mediaBaseUrl || !fileName) return null;
+  return `${mediaBaseUrl}/avatar/${encodeURIComponent(fileName)}?t=${MEDIA_TOKEN}&v=${versionTs || 1}`;
+}
+
+function buildMediaHttpUrl(safeId) {
+  if (!mediaBaseUrl || !safeId) return "";
+  return `${mediaBaseUrl}/media/${encodeURIComponent(safeId)}?t=${MEDIA_TOKEN}`;
+}
+
+function resolvePublicAvatarUrl(jid) {
+  const canon = canonicalizeJid(jid);
+  const contact = store.contacts[canon];
+  if (contact?.avatarFile) {
+    const filePath = path.join(AVATARS_DIR, contact.avatarFile);
+    if (fs.existsSync(filePath)) {
+      return buildAvatarHttpUrl(contact.avatarFile, contact.avatarCheckedAt || 1);
+    }
+  }
+  return null;
+}
 
 function loadStoreFromDisk() {
   try {
@@ -115,6 +245,35 @@ function pruneStore() {
     } else if (store.messages[jid].length > MAX_MESSAGES_PER_CHAT) {
       store.messages[jid] = store.messages[jid].slice(-MAX_MESSAGES_PER_CHAT);
     }
+  }
+}
+
+function pruneMediaCacheIfNeeded() {
+  try {
+    const entries = fs
+      .readdirSync(MEDIA_DIR)
+      .map((name) => {
+        const full = path.join(MEDIA_DIR, name);
+        const st = fs.statSync(full);
+        return { full, size: st.size, mtimeMs: st.mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+    let totalBytes = entries.reduce((s, e) => s + e.size, 0);
+    let remaining = entries.length;
+
+    for (const item of entries) {
+      if (totalBytes <= MAX_MEDIA_CACHE_BYTES && remaining <= MAX_MEDIA_CACHE_FILES) break;
+      try {
+        fs.unlinkSync(item.full);
+        totalBytes -= item.size;
+        remaining -= 1;
+      } catch {
+        // ignore locked file
+      }
+    }
+  } catch {
+    // ignore cache prune errors
   }
 }
 
@@ -255,49 +414,6 @@ function unwrapMessageContent(raw) {
   return content;
 }
 
-function extractMessageText(rawMessage) {
-  const content = unwrapMessageContent(rawMessage);
-  if (!content) return null;
-
-  if (typeof content.conversation === "string" && content.conversation.trim()) {
-    return content.conversation.trim();
-  }
-  if (content.extendedTextMessage?.text) {
-    return content.extendedTextMessage.text.trim();
-  }
-  if (content.imageMessage) {
-    const cap = content.imageMessage.caption?.trim();
-    return cap ? `[Foto] ${cap}` : "[Foto]";
-  }
-  if (content.videoMessage) {
-    const cap = content.videoMessage.caption?.trim();
-    return cap ? `[Video] ${cap}` : "[Video]";
-  }
-  if (content.audioMessage) {
-    return content.audioMessage.ptt ? "[Pesan Suara]" : "[Audio]";
-  }
-  if (content.documentMessage) {
-    const fname = content.documentMessage.fileName?.trim();
-    return fname ? `[Dokumen] ${fname}` : "[Dokumen]";
-  }
-  if (content.stickerMessage) {
-    return "[Stiker]";
-  }
-  if (content.locationMessage || content.liveLocationMessage) {
-    return "[Lokasi]";
-  }
-  if (content.contactMessage || content.contactsArrayMessage) {
-    return "[Kontak]";
-  }
-  if (content.pollCreationMessage || content.pollCreationMessageV3) {
-    const pollName =
-      content.pollCreationMessage?.name || content.pollCreationMessageV3?.name || "";
-    return pollName ? `[Polling] ${pollName}` : "[Polling]";
-  }
-  // Ignore silent protocol/reaction/senderKey distribution frames
-  return null;
-}
-
 function parseLongNumber(val) {
   if (val === null || val === undefined) return null;
   if (typeof val === "object" && typeof val.toNumber === "function") {
@@ -305,6 +421,503 @@ function parseLongNumber(val) {
   }
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+function extractMessagePayload(rawMessage, msgId, rawKey) {
+  const content = unwrapMessageContent(rawMessage);
+  if (!content) return null;
+
+  if (typeof content.conversation === "string" && content.conversation.trim()) {
+    return { text: content.conversation.trim(), media: null, mediaMeta: null };
+  }
+  if (content.extendedTextMessage?.text) {
+    return { text: content.extendedTextMessage.text.trim(), media: null, mediaMeta: null };
+  }
+
+  if (content.imageMessage) {
+    const img = content.imageMessage;
+    const caption = img.caption?.trim() || "";
+    const safeId = safeIdForFilename(msgId);
+    const mimeType = img.mimetype || "image/jpeg";
+    const previewUrl = makeThumbnailDataUrl(img.jpegThumbnail, "image/jpeg");
+    const mediaKeyBuf = toBufferSafe(img.mediaKey);
+    const canDownload = Boolean(mediaKeyBuf && (img.directPath || img.url));
+
+    return {
+      text: caption ? `[Foto] ${caption}` : "[Foto]",
+      media: {
+        kind: "image",
+        safeId,
+        previewUrl,
+        mimeType,
+        width: parseLongNumber(img.width),
+        height: parseLongNumber(img.height),
+        durationSec: null,
+        isGif: false,
+        caption: caption || null,
+        downloadable: canDownload,
+      },
+      mediaMeta: canDownload
+        ? {
+            safeId,
+            kind: "image",
+            mimeType,
+            url: img.url || null,
+            directPath: img.directPath || null,
+            mediaKeyB64: mediaKeyBuf.toString("base64"),
+            fileSha256B64: toBufferSafe(img.fileSha256)?.toString("base64") || null,
+            fileEncSha256B64: toBufferSafe(img.fileEncSha256)?.toString("base64") || null,
+            fileLength: parseLongNumber(img.fileLength),
+            rawKey,
+          }
+        : null,
+    };
+  }
+
+  if (content.videoMessage) {
+    const vid = content.videoMessage;
+    const caption = vid.caption?.trim() || "";
+    const safeId = safeIdForFilename(msgId);
+    const mimeType = vid.mimetype || "video/mp4";
+    const previewUrl = makeThumbnailDataUrl(vid.jpegThumbnail, "image/jpeg");
+    const mediaKeyBuf = toBufferSafe(vid.mediaKey);
+    const canDownload = Boolean(mediaKeyBuf && (vid.directPath || vid.url));
+    const isGif = Boolean(vid.gifPlayback);
+
+    return {
+      text: caption ? `[${isGif ? "GIF" : "Video"}] ${caption}` : isGif ? "[GIF]" : "[Video]",
+      media: {
+        kind: "video",
+        safeId,
+        previewUrl,
+        mimeType,
+        width: parseLongNumber(vid.width),
+        height: parseLongNumber(vid.height),
+        durationSec: parseLongNumber(vid.seconds),
+        isGif,
+        caption: caption || null,
+        downloadable: canDownload,
+      },
+      mediaMeta: canDownload
+        ? {
+            safeId,
+            kind: "video",
+            mimeType,
+            url: vid.url || null,
+            directPath: vid.directPath || null,
+            mediaKeyB64: mediaKeyBuf.toString("base64"),
+            fileSha256B64: toBufferSafe(vid.fileSha256)?.toString("base64") || null,
+            fileEncSha256B64: toBufferSafe(vid.fileEncSha256)?.toString("base64") || null,
+            fileLength: parseLongNumber(vid.fileLength),
+            rawKey,
+          }
+        : null,
+    };
+  }
+
+  if (content.stickerMessage) {
+    const stk = content.stickerMessage;
+    const safeId = safeIdForFilename(msgId);
+    const mimeType = stk.mimetype || "image/webp";
+    const previewUrl =
+      makeThumbnailDataUrl(stk.pngThumbnail, "image/png") ||
+      makeThumbnailDataUrl(stk.jpegThumbnail, "image/jpeg");
+    const mediaKeyBuf = toBufferSafe(stk.mediaKey);
+    const canDownload = Boolean(mediaKeyBuf && (stk.directPath || stk.url));
+
+    return {
+      text: "[Stiker]",
+      media: {
+        kind: "sticker",
+        safeId,
+        previewUrl,
+        mimeType,
+        width: parseLongNumber(stk.width),
+        height: parseLongNumber(stk.height),
+        durationSec: null,
+        isGif: Boolean(stk.isAnimated),
+        caption: null,
+        downloadable: canDownload,
+      },
+      mediaMeta: canDownload
+        ? {
+            safeId,
+            kind: "sticker",
+            mimeType,
+            url: stk.url || null,
+            directPath: stk.directPath || null,
+            mediaKeyB64: mediaKeyBuf.toString("base64"),
+            fileSha256B64: toBufferSafe(stk.fileSha256)?.toString("base64") || null,
+            fileEncSha256B64: toBufferSafe(stk.fileEncSha256)?.toString("base64") || null,
+            fileLength: parseLongNumber(stk.fileLength),
+            rawKey,
+          }
+        : null,
+    };
+  }
+
+  if (content.audioMessage) {
+    const aud = content.audioMessage;
+    const safeId = safeIdForFilename(msgId);
+    const isPtt = Boolean(aud.ptt);
+    const mimeType = aud.mimetype || "audio/ogg; codecs=opus";
+    const mediaKeyBuf = toBufferSafe(aud.mediaKey);
+    const canDownload = Boolean(mediaKeyBuf && (aud.directPath || aud.url));
+
+    // Downsample WhatsApp's built-in 64-point PTT waveform into 24 crisp bars (10..100)
+    const rawWave = toBufferSafe(aud.waveform);
+    let waveform = null;
+    if (rawWave && rawWave.length > 0) {
+      const bars = 24;
+      waveform = [];
+      for (let i = 0; i < bars; i++) {
+        const idx = Math.min(rawWave.length - 1, Math.floor((i * rawWave.length) / bars));
+        waveform.push(Math.max(12, Math.min(100, rawWave[idx])));
+      }
+    }
+
+    return {
+      text: isPtt ? "[Pesan Suara]" : "[Audio]",
+      media: {
+        kind: "audio",
+        safeId,
+        previewUrl: null,
+        mimeType,
+        width: null,
+        height: null,
+        durationSec: parseLongNumber(aud.seconds),
+        isGif: false,
+        isPtt,
+        waveform,
+        caption: null,
+        downloadable: canDownload,
+      },
+      mediaMeta: canDownload
+        ? {
+            safeId,
+            kind: "audio",
+            baileysType: "audio",
+            mimeType,
+            url: aud.url || null,
+            directPath: aud.directPath || null,
+            mediaKeyB64: mediaKeyBuf.toString("base64"),
+            fileSha256B64: toBufferSafe(aud.fileSha256)?.toString("base64") || null,
+            fileEncSha256B64: toBufferSafe(aud.fileEncSha256)?.toString("base64") || null,
+            fileLength: parseLongNumber(aud.fileLength),
+            rawKey,
+          }
+        : null,
+    };
+  }
+  if (content.documentMessage) {
+    const doc = content.documentMessage;
+    const fname = doc.fileName?.trim();
+    const mimeType = String(doc.mimetype || "").toLowerCase();
+    const isDocImg = mimeType.startsWith("image/");
+    const isDocVid = mimeType.startsWith("video/");
+    if (isDocImg || isDocVid) {
+      const safeId = safeIdForFilename(msgId);
+      const caption = doc.caption?.trim() || "";
+      const previewUrl = makeThumbnailDataUrl(doc.jpegThumbnail, "image/jpeg");
+      const mediaKeyBuf = toBufferSafe(doc.mediaKey);
+      const canDownload = Boolean(mediaKeyBuf && (doc.directPath || doc.url));
+      const kind = isDocVid ? "video" : "image";
+      return {
+        text: caption
+          ? `[${isDocVid ? "Video" : "Foto"}] ${caption}`
+          : fname
+          ? `[${isDocVid ? "Video" : "Foto"}] ${fname}`
+          : isDocVid
+          ? "[Video]"
+          : "[Foto]",
+        media: {
+          kind,
+          safeId,
+          previewUrl,
+          mimeType: doc.mimetype || (isDocVid ? "video/mp4" : "image/jpeg"),
+          width: null,
+          height: null,
+          durationSec: null,
+          isGif: false,
+          caption: caption || fname || null,
+          downloadable: canDownload,
+        },
+        mediaMeta: canDownload
+          ? {
+              safeId,
+              kind,
+              baileysType: "document",
+              mimeType: doc.mimetype || (isDocVid ? "video/mp4" : "image/jpeg"),
+              url: doc.url || null,
+              directPath: doc.directPath || null,
+              mediaKeyB64: mediaKeyBuf.toString("base64"),
+              fileSha256B64: toBufferSafe(doc.fileSha256)?.toString("base64") || null,
+              fileEncSha256B64: toBufferSafe(doc.fileEncSha256)?.toString("base64") || null,
+              fileLength: parseLongNumber(doc.fileLength),
+              rawKey,
+            }
+          : null,
+      };
+    }
+    return {
+      text: fname ? `[Dokumen] ${fname}` : "[Dokumen]",
+      media: null,
+      mediaMeta: null,
+    };
+  }
+  if (content.locationMessage || content.liveLocationMessage) {
+    return { text: "[Lokasi]", media: null, mediaMeta: null };
+  }
+  if (content.contactMessage || content.contactsArrayMessage) {
+    return { text: "[Kontak]", media: null, mediaMeta: null };
+  }
+  if (content.pollCreationMessage || content.pollCreationMessageV3) {
+    const pollName =
+      content.pollCreationMessage?.name || content.pollCreationMessageV3?.name || "";
+    return {
+      text: pollName ? `[Polling] ${pollName}` : "[Polling]",
+      media: null,
+      mediaMeta: null,
+    };
+  }
+  return null;
+}
+
+function saveMediaMetaToDisk(meta) {
+  if (!meta?.safeId) return;
+  try {
+    fs.writeFileSync(
+      path.join(MEDIA_META_DIR, `${meta.safeId}.json`),
+      JSON.stringify(meta),
+      "utf8"
+    );
+  } catch {
+    // ignore disk write error
+  }
+}
+
+function loadMediaMetaFromDisk(safeId) {
+  try {
+    const p = path.join(MEDIA_META_DIR, `${safeId}.json`);
+    if (!fs.existsSync(p)) return null;
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function findCachedMediaFile(safeId) {
+  try {
+    const files = fs.readdirSync(MEDIA_DIR);
+    const match = files.find((f) => f.startsWith(`${safeId}.`));
+    if (!match) return null;
+    const full = path.join(MEDIA_DIR, match);
+    const ext = path.extname(match).slice(1);
+    return { filePath: full, mimeType: mimeFromExt(ext) };
+  } catch {
+    return null;
+  }
+}
+
+const mediaDownloadsInFlight = new Map();
+
+async function ensureMediaDownloaded(safeId) {
+  const existing = findCachedMediaFile(safeId);
+  if (existing) return existing;
+
+  if (mediaDownloadsInFlight.has(safeId)) {
+    return mediaDownloadsInFlight.get(safeId);
+  }
+
+  const job = (async () => {
+    const meta = loadMediaMetaFromDisk(safeId);
+    if (!meta || !meta.mediaKeyB64 || (!meta.directPath && !meta.url)) {
+      throw new Error("Media metadata unavailable");
+    }
+
+    const mediaKey = Buffer.from(meta.mediaKeyB64, "base64");
+    const fileSha256 = meta.fileSha256B64 ? Buffer.from(meta.fileSha256B64, "base64") : undefined;
+    const fileEncSha256 = meta.fileEncSha256B64
+      ? Buffer.from(meta.fileEncSha256B64, "base64")
+      : undefined;
+
+    const baileysType = meta.baileysType || meta.kind;
+    const mediaField =
+      baileysType === "document"
+        ? "documentMessage"
+        : meta.kind === "video"
+        ? "videoMessage"
+        : meta.kind === "sticker"
+        ? "stickerMessage"
+        : meta.kind === "audio"
+        ? "audioMessage"
+        : "imageMessage";
+
+    const innerObj = {
+      url: meta.url || undefined,
+      directPath: meta.directPath || undefined,
+      mediaKey,
+      mimetype: meta.mimeType || undefined,
+      fileSha256,
+      fileEncSha256,
+      fileLength: meta.fileLength || undefined,
+    };
+
+    let buffer = null;
+
+    // Strategy 1: downloadMediaMessage with automatic reupload request when connected!
+    if (sock && status === "connected" && meta.rawKey) {
+      try {
+        const fakeWaMsg = {
+          key: meta.rawKey,
+          message: { [mediaField]: innerObj },
+        };
+        const out = await downloadMediaMessage(
+          fakeWaMsg,
+          "buffer",
+          {},
+          {
+            logger: silentLogger,
+            reuploadRequest: sock.updateMediaMessage.bind(sock),
+          }
+        );
+        if (Buffer.isBuffer(out) && out.length > 0) {
+          buffer = out;
+        }
+      } catch {
+        // fallback to direct downloadContentFromMessage below
+      }
+    }
+
+    // Strategy 2: direct decrypted stream download via Baileys
+    if (!buffer) {
+      const stream = await downloadContentFromMessage(
+        {
+          url: meta.url || undefined,
+          directPath: meta.directPath || undefined,
+          mediaKey,
+        },
+        baileysType
+      );
+      const chunks = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      buffer = Buffer.concat(chunks);
+    }
+
+    if (!buffer || buffer.length === 0) {
+      throw new Error("Empty decrypted media buffer");
+    }
+
+    const ext = extFromMime(meta.mimeType, meta.kind);
+    const outPath = path.join(MEDIA_DIR, `${safeId}.${ext}`);
+    fs.writeFileSync(outPath, buffer);
+    pruneMediaCacheIfNeeded();
+
+    return { filePath: outPath, mimeType: meta.mimeType || mimeFromExt(ext) };
+  })();
+
+  mediaDownloadsInFlight.set(safeId, job);
+  try {
+    return await job;
+  } finally {
+    mediaDownloadsInFlight.delete(safeId);
+  }
+}
+
+function streamFileWithRanges(req, res, filePath, mimeType) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    res.writeHead(404);
+    res.end("Not found");
+    return;
+  }
+
+  const total = stat.size;
+  const baseHeaders = {
+    "Content-Type": mimeType,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, max-age=86400",
+    "Access-Control-Allow-Origin": "*",
+  };
+
+  const range = req.headers.range;
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (m) {
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < total) {
+        res.writeHead(206, {
+          ...baseHeaders,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": end - start + 1,
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+  }
+
+  res.writeHead(200, {
+    ...baseHeaders,
+    "Content-Length": total,
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function startLocalMediaServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer(async (req, res) => {
+      try {
+        const parsed = new URL(req.url || "/", "http://127.0.0.1");
+        if (parsed.searchParams.get("t") !== MEDIA_TOKEN) {
+          res.writeHead(403);
+          res.end("Forbidden");
+          return;
+        }
+
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        if (parts[0] === "avatar" && parts[1]) {
+          const safeFile = path.basename(decodeURIComponent(parts[1]));
+          const avatarPath = path.join(AVATARS_DIR, safeFile);
+          if (!fs.existsSync(avatarPath)) {
+            res.writeHead(404);
+            res.end("Avatar not found");
+            return;
+          }
+          streamFileWithRanges(req, res, avatarPath, "image/jpeg");
+          return;
+        }
+
+        if (parts[0] === "media" && parts[1]) {
+          const safeId = safeIdForFilename(decodeURIComponent(parts[1]));
+          const { filePath, mimeType } = await ensureMediaDownloaded(safeId);
+          streamFileWithRanges(req, res, filePath, mimeType);
+          return;
+        }
+
+        res.writeHead(404);
+        res.end("Not found");
+      } catch {
+        if (!res.headersSent) {
+          res.writeHead(404, { "Access-Control-Allow-Origin": "*" });
+          res.end("Media unavailable");
+        }
+      }
+    });
+
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (addr && typeof addr === "object") {
+        mediaBaseUrl = `http://127.0.0.1:${addr.port}`;
+      }
+      resolve(server);
+    });
+  });
 }
 
 /**
@@ -330,7 +943,6 @@ function applyMuteEndTime(jid, rawVal, fromAppState) {
   }
   if (num === 0) {
     if (fromAppState) {
-      // Baileys sets muteEndTime = toNumber(undefined) = 0 when muteAction.muted === true with no end timestamp
       store.mutes[canon] = -1;
     } else {
       delete store.mutes[canon];
@@ -375,15 +987,14 @@ function buildPublicState() {
         lastMessage: c.lastMessage || "",
         lastTimestamp: Number(c.lastTimestamp || 0),
         lastFromMe: Boolean(c.lastFromMe),
-        avatarUrl: store.contacts[c.jid]?.avatarUrl || c.avatarUrl || null,
+        avatarUrl: resolvePublicAvatarUrl(c.jid),
         muted,
         archived,
       };
     })
     .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
-    .slice(0, 45);
+    .slice(0, MAX_CHATS);
 
-  // Only count unread messages from unmuted, unarchived chats for notification badges
   const unreadTotal = chats.reduce(
     (sum, c) => sum + (c.muted || c.archived ? 0 : c.unreadCount || 0),
     0
@@ -419,15 +1030,39 @@ function emitStateSoon() {
 function getCleanMessagesForChat(jid) {
   const canon = canonicalizeJid(jid);
   const list = store.messages[canon] || [];
-  return list.map((m) => ({
-    id: m.id,
-    jid: canon,
-    fromMe: Boolean(m.fromMe),
-    senderName: m.senderName || resolveDisplayName(canon),
-    text: m.text,
-    timestamp: m.timestamp,
-    status: m.status || "sent",
-  }));
+  return list.map((m) => {
+    let publicMedia = null;
+    if (m.media && m.media.kind) {
+      const safeId = m.media.safeId || safeIdForFilename(m.id);
+      const hasMetaOrFile =
+        Boolean(findCachedMediaFile(safeId)) ||
+        fs.existsSync(path.join(MEDIA_META_DIR, `${safeId}.json`));
+      publicMedia = {
+        kind: m.media.kind,
+        url: hasMetaOrFile ? buildMediaHttpUrl(safeId) : "",
+        previewUrl: m.media.previewUrl || null,
+        mimeType: m.media.mimeType || null,
+        width: m.media.width || null,
+        height: m.media.height || null,
+        durationSec: m.media.durationSec ?? null,
+        isGif: Boolean(m.media.isGif),
+        isPtt: Boolean(m.media.isPtt),
+        waveform: Array.isArray(m.media.waveform) ? m.media.waveform : null,
+        caption: m.media.caption || null,
+      };
+    }
+
+    return {
+      id: m.id,
+      jid: canon,
+      fromMe: Boolean(m.fromMe),
+      senderName: m.senderName || resolveDisplayName(canon),
+      text: m.text,
+      timestamp: m.timestamp,
+      status: m.status || "sent",
+      media: publicMedia,
+    };
+  });
 }
 
 function emitChatMessages(jid) {
@@ -443,13 +1078,23 @@ function upsertContact(c) {
   if (!c?.id || isIgnoredJid(c.id)) return;
   const canon = canonicalizeJid(c.id, c.phoneNumber || c.jid);
   const prev = store.contacts[canon] || {};
+  const changedImg = c.imgUrl === "changed";
+  const directImgUrl =
+    typeof c.imgUrl === "string" && c.imgUrl.startsWith("http")
+      ? c.imgUrl
+      : prev.avatarUrl || null;
+
   store.contacts[canon] = {
+    ...prev,
     name: c.name || c.verifiedName || prev.name || "",
     notify: c.notify || prev.notify || "",
-    avatarUrl: c.imgUrl && c.imgUrl !== "changed" ? c.imgUrl : prev.avatarUrl || null,
+    avatarUrl: changedImg ? null : directImgUrl,
   };
   if (store.chats[canon]) {
     store.chats[canon].name = resolveDisplayName(canon);
+  }
+  if (changedImg || (directImgUrl && !prev.avatarFile)) {
+    enqueueAvatarFetch(canon, changedImg);
   }
 }
 
@@ -457,13 +1102,24 @@ function upsertMessageRecord(msg, isLiveNotify) {
   const rawRemote = msg?.key?.remoteJid;
   if (!rawRemote || isIgnoredJid(rawRemote)) return null;
 
-  const text = extractMessageText(msg.message);
-  if (!text) return null;
+  const msgId = msg.key.id || `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const rawKey = {
+    remoteJid: rawRemote,
+    id: msgId,
+    fromMe: Boolean(msg.key.fromMe),
+    participant: msg.key.participant || undefined,
+  };
+
+  const payload = extractMessagePayload(msg.message, msgId, rawKey);
+  if (!payload) return null;
+
+  if (payload.mediaMeta) {
+    saveMediaMetaToDisk(payload.mediaMeta);
+  }
 
   const canonJid = canonicalizeJid(rawRemote, msg.key.remoteJidAlt);
   const isGroup = isJidGroup(canonJid);
   const fromMe = Boolean(msg.key.fromMe);
-  const msgId = msg.key.id || `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const timestamp = toUnixMs(msg.messageTimestamp);
 
   // Learn contact pushName cleanly
@@ -491,7 +1147,14 @@ function upsertMessageRecord(msg, isLiveNotify) {
     : resolveDisplayName(canonJid, msg.pushName || "");
 
   const list = store.messages[canonJid] || (store.messages[canonJid] = []);
-  if (list.some((m) => m.id === msgId)) {
+  const existingIdx = list.findIndex((m) => m.id === msgId);
+  if (existingIdx >= 0) {
+    // Enrich older message record if we just obtained media metadata/thumbnail for it!
+    if (!list[existingIdx].media && payload.media) {
+      list[existingIdx].media = payload.media;
+      scheduleSaveStore();
+      return { record: list[existingIdx], chat: store.chats[canonJid], updatedOnly: true };
+    }
     return null;
   }
 
@@ -500,15 +1163,11 @@ function upsertMessageRecord(msg, isLiveNotify) {
     jid: canonJid,
     fromMe,
     senderName,
-    text,
+    text: payload.text,
     timestamp,
     status: fromMe ? "sent" : "received",
-    rawKey: {
-      remoteJid: rawRemote,
-      id: msgId,
-      fromMe,
-      participant: msg.key.participant || undefined,
-    },
+    rawKey,
+    ...(payload.media ? { media: payload.media } : {}),
   };
 
   list.push(record);
@@ -525,12 +1184,12 @@ function upsertMessageRecord(msg, isLiveNotify) {
     lastMessage: "",
     lastTimestamp: 0,
     lastFromMe: false,
-    avatarUrl: store.contacts[canonJid]?.avatarUrl || null,
+    avatarUrl: null,
   };
 
   const isNewer = timestamp >= (prevChat.lastTimestamp || 0);
   if (isNewer) {
-    prevChat.lastMessage = text;
+    prevChat.lastMessage = payload.text;
     prevChat.lastTimestamp = timestamp;
     prevChat.lastFromMe = fromMe;
   }
@@ -543,34 +1202,207 @@ function upsertMessageRecord(msg, isLiveNotify) {
   store.chats[canonJid] = prevChat;
 
   scheduleSaveStore();
-  return { record, chat: prevChat };
+  return { record, chat: prevChat, updatedOnly: false };
 }
 
-const avatarFetchInFlight = new Set();
-async function fetchAvatarLazily(jid) {
-  if (!sock || status !== "connected") return;
+// --- Robust Rate-Limited Avatar Fetcher & Local Disk Cache ---
+const avatarQueue = [];
+const avatarQueuedSet = new Set();
+let avatarWorkersActive = 0;
+const AVATAR_MAX_CONCURRENCY = 3;
+
+function getAlternateJidsForAvatar(canon) {
+  const list = [canon];
+  for (const [lid, pn] of Object.entries(store.aliases)) {
+    if (pn === canon && !list.includes(lid)) list.push(lid);
+    if (lid === canon && !list.includes(pn)) list.push(pn);
+  }
+  return list;
+}
+
+function enqueueAvatarFetch(jid, force = false) {
   const canon = canonicalizeJid(jid);
   if (!canon || isIgnoredJid(canon)) return;
-  if (store.contacts[canon]?.avatarUrl || avatarFetchInFlight.has(canon)) return;
-  avatarFetchInFlight.add(canon);
-  try {
-    const url = await sock.profilePictureUrl(canon, "image");
-    if (url) {
-      store.contacts[canon] = { ...(store.contacts[canon] || {}), avatarUrl: url };
-      if (store.chats[canon]) store.chats[canon].avatarUrl = url;
-      scheduleSaveStore();
-      emitStateSoon();
+
+  const contact = store.contacts[canon] || {};
+  const now = Date.now();
+  const hasCachedFile = Boolean(
+    contact.avatarFile && fs.existsSync(path.join(AVATARS_DIR, contact.avatarFile))
+  );
+
+  if (!force) {
+    if (hasCachedFile && now - (contact.avatarCheckedAt || 0) < AVATAR_REFRESH_TTL_MS) {
+      return;
     }
-  } catch {
-    // Contact may hide profile picture; ignore quietly
-  } finally {
-    avatarFetchInFlight.delete(canon);
+    if (!hasCachedFile && now - (contact.avatarFailedAt || 0) < AVATAR_RETRY_COOLDOWN_MS) {
+      return;
+    }
+  }
+
+  if (avatarQueuedSet.has(canon)) return;
+  avatarQueuedSet.add(canon);
+  avatarQueue.push({ canon, force });
+  pumpAvatarQueue();
+}
+
+function enqueueAllChatAvatars(force = false) {
+  const sorted = Object.values(store.chats)
+    .filter((c) => !isIgnoredJid(c.jid))
+    .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
+    .slice(0, MAX_CHATS);
+  for (const c of sorted) {
+    enqueueAvatarFetch(c.jid, force);
+    if (c.isGroup) void prefetchGroupSubjectIfNeeded(c.jid);
   }
 }
 
+const mediaHydratedIds = new Set();
+const historyFetchAtByJid = new Map();
+
+async function hydrateChatMedia(jid, force = false) {
+  if (!sock || status !== "connected") return;
+  const canon = canonicalizeJid(jid);
+  if (!canon || isIgnoredJid(canon)) return;
+
+  const list = store.messages[canon] || [];
+  const legacyMedia = list
+    .filter(
+      (m) =>
+        !m.media &&
+        m.rawKey?.id &&
+        m.rawKey?.remoteJid &&
+        /^\[(Foto|Video|Stiker|GIF|Pesan Suara|Audio)\]/.test(m.text || "")
+    )
+    .slice(-10)
+    .reverse();
+
+  // 1) Request on-demand history chunk for this chat (returns older messages + media keys in batch!)
+  if (typeof sock.fetchMessageHistory === "function" && list.length > 0) {
+    const lastReq = historyFetchAtByJid.get(canon) || 0;
+    if (force || Date.now() - lastReq > 120_000) {
+      const anchor = [...list].reverse().find((m) => m.rawKey?.id && m.rawKey?.remoteJid);
+      if (anchor) {
+        historyFetchAtByJid.set(canon, Date.now());
+        void sock
+          .fetchMessageHistory(35, anchor.rawKey, anchor.timestamp || Date.now())
+          .catch(() => {});
+      }
+    }
+  }
+
+  // 2) Ask primary phone to resend full payload (thumbnail + mediaKey) for legacy [Foto]/[Video]/[Stiker]
+  if (typeof sock.requestPlaceholderResend !== "function" || legacyMedia.length === 0) return;
+
+  const toFetch = legacyMedia.filter((m) => force || !mediaHydratedIds.has(m.id)).slice(0, 8);
+  if (toFetch.length === 0) return;
+
+  for (const m of toFetch) mediaHydratedIds.add(m.id);
+
+  // Fire in small parallel chunks (each requestPlaceholderResend has a built-in 2s delay)
+  for (let i = 0; i < toFetch.length; i += 4) {
+    const batch = toFetch.slice(i, i + 4);
+    await Promise.allSettled(
+      batch.map((m) => sock.requestPlaceholderResend(m.rawKey).catch(() => {}))
+    );
+  }
+}
+
+function pumpAvatarQueue() {
+  if (!sock || status !== "connected") return;
+  while (avatarWorkersActive < AVATAR_MAX_CONCURRENCY && avatarQueue.length > 0) {
+    const item = avatarQueue.shift();
+    if (!item) break;
+    avatarWorkersActive += 1;
+    void fetchAndCacheAvatar(item.canon)
+      .catch(() => {})
+      .finally(() => {
+        avatarQueuedSet.delete(item.canon);
+        setTimeout(() => {
+          avatarWorkersActive = Math.max(0, avatarWorkersActive - 1);
+          pumpAvatarQueue();
+        }, 120);
+      });
+  }
+}
+
+async function downloadAvatarToDisk(canon, remoteUrl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(remoteUrl, { signal: controller.signal });
+    if (!resp.ok) return null;
+    const arrBuf = await resp.arrayBuffer();
+    const buf = Buffer.from(arrBuf);
+    if (buf.length < 100) return null;
+    const fileName = `${sha1Hex(canon)}.jpg`;
+    fs.writeFileSync(path.join(AVATARS_DIR, fileName), buf);
+    return fileName;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchAndCacheAvatar(canon) {
+  if (!sock || status !== "connected") return;
+  const candidates = getAlternateJidsForAvatar(canon);
+  let remoteUrl = null;
+
+  for (const targetJid of candidates) {
+    // Try "preview" first (faster, higher success rate on groups & contacts), then "image"
+    for (const type of ["preview", "image"]) {
+      try {
+        const url = await sock.profilePictureUrl(targetJid, type);
+        if (url && typeof url === "string" && url.startsWith("http")) {
+          remoteUrl = url;
+          break;
+        }
+      } catch {
+        // 404/401/not-authorized -> try fallback type/alias
+      }
+    }
+    if (remoteUrl) break;
+  }
+
+  // Fallback to direct contact imgUrl if WhatsApp provided one during contact sync
+  if (!remoteUrl) {
+    const knownUrl = store.contacts[canon]?.avatarUrl;
+    if (typeof knownUrl === "string" && knownUrl.startsWith("http")) {
+      remoteUrl = knownUrl;
+    }
+  }
+
+  const now = Date.now();
+  if (remoteUrl) {
+    const savedFile = await downloadAvatarToDisk(canon, remoteUrl);
+    if (savedFile) {
+      store.contacts[canon] = {
+        ...(store.contacts[canon] || {}),
+        avatarUrl: remoteUrl,
+        avatarFile: savedFile,
+        avatarCheckedAt: now,
+        avatarFailedAt: 0,
+      };
+      scheduleSaveStore();
+      emitStateSoon();
+      return;
+    }
+  }
+
+  // Mark cooldown so contacts who hide profile pictures aren't spammed every second
+  store.contacts[canon] = {
+    ...(store.contacts[canon] || {}),
+    avatarFailedAt: now,
+  };
+  scheduleSaveStore();
+}
+
+const groupMetaInFlight = new Set();
 async function prefetchGroupSubjectIfNeeded(jid) {
   if (!sock || status !== "connected" || !isJidGroup(jid)) return;
-  if (store.chats[jid]?.customName) return;
+  if (store.chats[jid]?.customName || groupMetaInFlight.has(jid)) return;
+  groupMetaInFlight.add(jid);
   try {
     const meta = await sock.groupMetadata(jid);
     if (meta?.subject) {
@@ -584,6 +1416,8 @@ async function prefetchGroupSubjectIfNeeded(jid) {
     }
   } catch {
     // ignore
+  } finally {
+    groupMetaInFlight.delete(jid);
   }
 }
 
@@ -613,9 +1447,6 @@ async function startSocket() {
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
 
-    // One-time upgrade migration: if user linked WhatsApp before mute sync existed,
-    // clear ONLY the regular_high/regular_low app-state version files so Baileys pulls a full
-    // snapshot of existing WhatsApp muted & archived chats without needing a QR rescan!
     if (!store.mutesHydrated && fs.existsSync(path.join(AUTH_DIR, "creds.json"))) {
       for (const col of ["regular_high", "regular_low"]) {
         const verFile = path.join(AUTH_DIR, `app-state-sync-version-${col}.json`);
@@ -634,7 +1465,7 @@ async function startSocket() {
       const latest = await fetchLatestBaileysVersion();
       version = latest?.version;
     } catch {
-      // fallback to Baileys bundled WA Web version if version check fails
+      // fallback to Baileys bundled WA Web version
     }
 
     if (myGen !== socketGeneration) return;
@@ -643,7 +1474,7 @@ async function startSocket() {
       auth: state,
       ...(version ? { version } : {}),
       logger: silentLogger,
-      browser: Browsers.windows("Orbit Notch"),
+      browser: Browsers.windows("Sela Notch"),
       syncFullHistory: false,
       markOnlineOnConnect: false,
       shouldSyncHistoryMessage: () => true,
@@ -689,7 +1520,6 @@ async function startSocket() {
         phoneNumber = me?.id ? formatPhoneFromJid(me.id) : "";
         emitStateNow();
 
-        // Ensure WhatsApp mute & archive lists are synced right after connect
         if (!store.mutesHydrated && typeof nextSock.resyncAppState === "function") {
           void nextSock
             .resyncAppState(["regular_high", "regular_low"], false)
@@ -701,13 +1531,15 @@ async function startSocket() {
             .catch(() => {});
         }
 
-        // Quietly warm up avatars for top 8 recent chats
-        const topChats = Object.values(store.chats)
+        // Hydrate avatars for ALL chats + gently backfill media in top recent chats!
+        enqueueAllChatAvatars(false);
+        pumpAvatarQueue();
+        const topForMedia = Object.values(store.chats)
+          .filter((c) => !isIgnoredJid(c.jid))
           .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
-          .slice(0, 8);
-        for (const c of topChats) {
-          void fetchAvatarLazily(c.jid);
-          if (c.isGroup) void prefetchGroupSubjectIfNeeded(c.jid);
+          .slice(0, 4);
+        for (const c of topForMedia) {
+          void hydrateChatMedia(c.jid, false);
         }
       }
 
@@ -734,7 +1566,6 @@ async function startSocket() {
           return;
         }
 
-        // Restart required (happens right after scanning QR code!) -> reconnect immediately
         if (statusCode === DisconnectReason.restartRequired) {
           status = "connecting";
           qrDataUrl = null;
@@ -748,7 +1579,7 @@ async function startSocket() {
         reconnectAttempts += 1;
         const delayMs = Math.min(15_000, 1500 * Math.pow(1.6, Math.min(reconnectAttempts, 5)));
         status = "connecting";
-        lastError = "Menghubungkan ulang ke WhatsApp...";
+        lastError = "Offline — menunggu koneksi internet...";
         emitStateNow();
         reconnectTimer = setTimeout(() => {
           void startSocket();
@@ -784,16 +1615,23 @@ async function startSocket() {
           lastMessage: prev.lastMessage || "",
           lastTimestamp: Math.max(prev.lastTimestamp || 0, convTs),
           lastFromMe: prev.lastFromMe || false,
-          avatarUrl: store.contacts[canon]?.avatarUrl || prev.avatarUrl || null,
+          avatarUrl: null,
         };
       }
 
+      const touchedHistoryJids = new Set();
       for (const m of messages || []) {
-        upsertMessageRecord(m, false);
+        const res = upsertMessageRecord(m, false);
+        if (res?.chat?.jid) touchedHistoryJids.add(res.chat.jid);
       }
 
       scheduleSaveStore();
       emitStateSoon();
+      for (const jid of touchedHistoryJids) {
+        emitChatMessages(jid);
+      }
+      // Immediately queue avatars & group names for all synced chats!
+      enqueueAllChatAvatars(false);
     });
 
     nextSock.ev.on("contacts.upsert", (contacts) => {
@@ -810,13 +1648,27 @@ async function startSocket() {
       emitStateSoon();
     });
 
+    nextSock.ev.on("groups.update", (updates) => {
+      if (myGen !== socketGeneration) return;
+      for (const g of updates || []) {
+        if (!g?.id || isIgnoredJid(g.id)) continue;
+        const canon = canonicalizeJid(g.id);
+        if (g.subject && store.chats[canon]) {
+          store.chats[canon].customName = g.subject;
+          store.chats[canon].name = g.subject;
+        }
+        enqueueAvatarFetch(canon, false);
+      }
+      scheduleSaveStore();
+      emitStateSoon();
+    });
+
     nextSock.ev.on("chats.update", (updates) => {
       if (myGen !== socketGeneration) return;
       for (const ch of updates || []) {
         if (!ch?.id || isIgnoredJid(ch.id)) continue;
         const canon = canonicalizeJid(ch.id);
 
-        // Always persist mute & archive state even if chat isn't loaded into store.chats yet!
         if ("muteEndTime" in ch) {
           applyMuteEndTime(canon, ch.muteEndTime, true);
           store.mutesHydrated = true;
@@ -847,16 +1699,15 @@ async function startSocket() {
 
       for (const msg of messages || []) {
         const res = upsertMessageRecord(msg, isLiveNotify);
-        if (!res) continue;
-        const { record, chat } = res;
+        if (!res || !res.chat) continue;
+        const { record, chat, updatedOnly } = res;
         touchedJids.add(chat.jid);
 
-        void fetchAvatarLazily(chat.jid);
+        enqueueAvatarFetch(chat.jid, false);
         if (chat.isGroup) void prefetchGroupSubjectIfNeeded(chat.jid);
 
-        // Emit instant floating alert ONLY for unmuted, unarchived incoming messages (matches WhatsApp!)
         const silencedInWa = isChatMutedNow(chat.jid) || isChatArchivedNow(chat.jid);
-        if (isLiveNotify && !record.fromMe && !silencedInWa) {
+        if (!updatedOnly && isLiveNotify && !record.fromMe && !silencedInWa) {
           writeLine({
             type: "incoming_message",
             data: {
@@ -865,7 +1716,7 @@ async function startSocket() {
               senderName: chat.isGroup ? record.senderName : resolveDisplayName(chat.jid),
               chatName: resolveDisplayName(chat.jid),
               isGroup: Boolean(chat.isGroup),
-              avatarUrl: store.contacts[chat.jid]?.avatarUrl || chat.avatarUrl || null,
+              avatarUrl: resolvePublicAvatarUrl(chat.jid),
               text: record.text,
               timestamp: record.timestamp,
             },
@@ -887,7 +1738,7 @@ async function startSocket() {
         if (call.offline) continue;
         const canonJid = canonicalizeJid(call.from || call.chatId || "", call.callerPn);
         const callerName = resolveDisplayName(canonJid);
-        const avatarUrl = store.contacts[canonJid]?.avatarUrl || null;
+        const avatarUrl = resolvePublicAvatarUrl(canonJid);
 
         writeLine({
           type: "incoming_call",
@@ -914,11 +1765,13 @@ async function startSocket() {
 }
 
 function clearAuthAndStore() {
-  try {
-    fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-  } catch {
-    // ignore
+  for (const dir of [AUTH_DIR, AVATARS_DIR, MEDIA_DIR, MEDIA_META_DIR]) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      // ignore
+    }
   }
   try {
     if (fs.existsSync(STORE_PATH)) fs.unlinkSync(STORE_PATH);
@@ -991,7 +1844,16 @@ async function handleCommand(cmd) {
     case "get_messages": {
       if (typeof cmd.jid === "string" && cmd.jid) {
         emitChatMessages(cmd.jid);
-        void fetchAvatarLazily(cmd.jid);
+        enqueueAvatarFetch(cmd.jid, false);
+        void hydrateChatMedia(cmd.jid, false);
+      }
+      break;
+    }
+
+    case "resync_chat": {
+      if (typeof cmd.jid === "string" && cmd.jid) {
+        enqueueAvatarFetch(cmd.jid, true);
+        void hydrateChatMedia(cmd.jid, true);
       }
       break;
     }
@@ -1081,7 +1943,7 @@ async function handleCommand(cmd) {
 
     case "fetch_avatar": {
       if (typeof cmd.jid === "string" && cmd.jid) {
-        void fetchAvatarLazily(cmd.jid);
+        enqueueAvatarFetch(cmd.jid, true);
       }
       break;
     }
@@ -1113,6 +1975,15 @@ async function handleCommand(cmd) {
     }
 
     case "sync_mutes": {
+      // Refresh WhatsApp mute/archive states, all missing/stale profile pictures, AND recent media!
+      enqueueAllChatAvatars(true);
+      const recentForMedia = Object.values(store.chats)
+        .filter((c) => !isIgnoredJid(c.jid))
+        .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
+        .slice(0, 6);
+      for (const c of recentForMedia) {
+        void hydrateChatMedia(c.jid, false);
+      }
       if (sock && status === "connected" && typeof sock.resyncAppState === "function") {
         try {
           for (const col of ["regular_high", "regular_low"]) {
@@ -1134,6 +2005,8 @@ async function handleCommand(cmd) {
 
 loadStoreFromDisk();
 
+const mediaServer = await startLocalMediaServer();
+
 const rl = readline.createInterface({
   input: process.stdin,
   crlfDelay: Infinity,
@@ -1152,6 +2025,7 @@ rl.on("line", (line) => {
 
 rl.on("close", () => {
   try {
+    mediaServer.close();
     if (sock) sock.end(undefined);
   } catch {
     // ignore

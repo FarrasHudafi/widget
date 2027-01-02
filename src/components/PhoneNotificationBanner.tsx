@@ -1,14 +1,16 @@
-import { useEffect, useRef } from "react";
-import { BellOff, Phone, PhoneIncoming, PhoneOff, Video, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BellOff, Phone, PhoneIncoming, PhoneOff, User, Video, X } from "lucide-react";
 import type { WhatsappIncomingCall, WhatsappIncomingMessage } from "../types/widgets";
 
 export type PhoneFloatingAlert =
   | { kind: "message"; data: WhatsappIncomingMessage }
   | { kind: "call"; data: WhatsappIncomingCall };
 
-function getInitials(name: string): string {
-  const cleaned = name.replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
-  if (!cleaned) return "WA";
+function getInitials(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed || /^\+?[\d\s\-().]+$/.test(trimmed)) return null;
+  const cleaned = trimmed.replace(/[^\p{L}\s]/gu, " ").trim();
+  if (!cleaned) return null;
   const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -54,6 +56,12 @@ export function PhoneNotificationBanner({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const hoveredRef = useRef(false);
   const dismissTimerRef = useRef<number | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const currentAvatarUrl = alert?.data.avatarUrl ?? null;
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [currentAvatarUrl]);
 
   // Keep native Win32 alert hit-test height accurately matched to card size
   useEffect(() => {
@@ -140,11 +148,12 @@ export function PhoneNotificationBanner({
           {isCall && (
             <span className="pointer-events-none absolute inset-0 animate-ping rounded-full bg-emerald-400/35" />
           )}
-          {avatarUrl ? (
+          {avatarUrl && !avatarFailed ? (
             <img
               src={avatarUrl}
               alt=""
               draggable={false}
+              onError={() => setAvatarFailed(true)}
               className={`relative h-10 w-10 rounded-full object-cover ring-1 ${
                 isCall ? "ring-emerald-400/60" : "ring-white/20"
               }`}
@@ -157,7 +166,7 @@ export function PhoneNotificationBanner({
                   : "bg-white/[0.12] text-white/90 ring-1 ring-white/[0.15]"
               }`}
             >
-              {initials}
+              {initials ?? <User className="h-4.5 w-4.5" />}
             </div>
           )}
         </div>

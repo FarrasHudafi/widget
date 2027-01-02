@@ -1,12 +1,12 @@
 [package]
-name = "orbit-widgets"
+name = "sela-notch"
 version = "0.1.0"
 description = "Smooth hover-to-expand Dynamic Notch desktop widget for Windows"
-authors = ["Orbit Widgets"]
+authors = ["Sela Notch"]
 edition = "2021"
 
 [lib]
-name = "orbit_widgets_lib"
+name = "sela_notch_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

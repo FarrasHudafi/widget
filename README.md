@@ -1,6 +1,8 @@
 <div align="center">
 
-# Orbit Notch
+<img src="docs/logo.png" alt="Logo Sela Notch" width="88" />
+
+# Sela Notch
 
 **Dynamic Island desktop widget native untuk Windows — cepat, ringan, dan selalu siap di tengah atas layar.**
 
@@ -18,7 +20,7 @@ Dibangun dengan **Tauri v2**, **Rust (Win32 / WinRT / WASAPI / DXGI / DWM)**, **
 
 ## Ringkasan
 
-**Orbit Notch** menempel secara otomatis di tengah atas monitor (DPI-aware, transparan, dan tembus klik di area kosong). Saat idle, widget tampil sebagai **kapsul ringkas (`344×38px`)** yang menampilkan lagu yang sedang diputar, cuaca, timer berjalan, progres unduhan Windows, atau pengingat tugas mendekati tenggat. Arahkan kursor ke kapsul untuk membuka panel kontrol secara instan.
+**Sela Notch** menempel secara otomatis di tengah atas monitor (DPI-aware, transparan, dan tembus klik di area kosong). Saat idle, widget tampil sebagai **kapsul ringkas (`344×38px`)** yang menampilkan lagu yang sedang diputar, cuaca, timer berjalan, progres unduhan Windows, atau pengingat tugas mendekati tenggat. Arahkan kursor ke kapsul untuk membuka panel kontrol secara instan.
 
 ---
 
@@ -26,13 +28,13 @@ Dibangun dengan **Tauri v2**, **Rust (Win32 / WinRT / WASAPI / DXGI / DWM)**, **
 
 <div align="center">
 
-<img src="docs/screenshots/pill-collapsed.png" alt="Orbit Notch - Mode Kapsul Ringkas" width="380" />
+<img src="docs/screenshots/pill-collapsed.png" alt="Sela Notch - Mode Kapsul Ringkas" width="380" />
 
 <sub><i>Mode kapsul ringkas saat idle di tengah atas layar</i></sub>
 
 <br /><br />
 
-<img src="docs/screenshots/ringkasan.png" alt="Orbit Notch - Panel Ringkasan" width="460" />
+<img src="docs/screenshots/ringkasan.png" alt="Sela Notch - Panel Ringkasan" width="460" />
 
 <sub><i><b>Ringkasan</b> — Jam, cuaca live, bar Now Playing, sakelar Mode Fokus, dan kontrol Master Volume Windows</i></sub>
 
@@ -41,21 +43,21 @@ Dibangun dengan **Tauri v2**, **Rust (Win32 / WinRT / WASAPI / DXGI / DWM)**, **
 <table>
   <tr>
     <td align="center" valign="top" width="50%">
-      <img src="docs/screenshots/sistem.png" alt="Orbit Notch - Monitor Sistem" width="400" /><br />
+      <img src="docs/screenshots/sistem.png" alt="Sela Notch - Monitor Sistem" width="400" /><br />
       <sub><b>Sistem</b> — Telemetri CPU, GPU, RAM, Disk, & Jaringan real-time</sub>
     </td>
     <td align="center" valign="top" width="50%">
-      <img src="docs/screenshots/cuaca.png" alt="Orbit Notch - Cuaca Live" width="400" /><br />
+      <img src="docs/screenshots/cuaca.png" alt="Sela Notch - Cuaca Live" width="400" /><br />
       <sub><b>Cuaca</b> — Data live Open-Meteo, prakiraan 6 jam & 5 hari, cari kota</sub>
     </td>
   </tr>
   <tr>
     <td align="center" valign="top" width="50%">
-      <img src="docs/screenshots/kalkulator.png" alt="Orbit Notch - Kalkulator" width="400" /><br />
+      <img src="docs/screenshots/kalkulator.png" alt="Sela Notch - Kalkulator" width="400" /><br />
       <sub><b>Kalkulator</b> — Mode Standar & Ilmiah, pratinjau live, & Riwayat</sub>
     </td>
     <td align="center" valign="top" width="50%">
-      <img src="docs/screenshots/pengaturan.png" alt="Orbit Notch - Pengaturan & Tema" width="400" /><br />
+      <img src="docs/screenshots/pengaturan.png" alt="Sela Notch - Pengaturan & Tema" width="400" /><br />
       <sub><b>Pengaturan</b> — 5 tema gelap, mode kaca, & kontrol perilaku notch</sub>
     </td>
   </tr>
@@ -63,7 +65,7 @@ Dibangun dengan **Tauri v2**, **Rust (Win32 / WinRT / WASAPI / DXGI / DWM)**, **
 
 <br />
 
-<img src="docs/screenshots/whatsapp.png" alt="Orbit Notch - HP & WhatsApp Linked Device dan Notifikasi Melayang" width="420" />
+<img src="docs/screenshots/whatsapp.png" alt="Sela Notch - HP & WhatsApp Linked Device dan Notifikasi Melayang" width="420" />
 
 <sub><i><b>HP & WhatsApp Linked Device</b> — Baca & balas chat langsung beserta kartu notifikasi pesan masuk yang melayang di bawah kapsul</i></sub>
 
@@ -133,10 +135,10 @@ npm run tauri build -- --bundles nsis
 ```
 
 Hasil build akan tersedia di:
-- **Standalone `.exe`**: `src-tauri/target/release/orbit-widgets.exe`
-- **Installer Windows (NSIS)**: `src-tauri/target/release/bundle/nsis/Orbit Notch_0.1.0_x64-setup.exe`
+- **Standalone `.exe`**: `src-tauri/target/release/sela-notch.exe`
+- **Installer Windows (NSIS)**: `src-tauri/target/release/bundle/nsis/Sela Notch_0.1.0_x64-setup.exe`
 
-> **Catatan Distribusi:** Jika memindahkan `orbit-widgets.exe` ke PC lain untuk uji coba dan ingin fitur **WhatsApp Linked Device** ikut aktif, sertakan folder `wa-bridge/` di direktori yang sama dengan `orbit-widgets.exe` (dengan Node.js terpasang).
+> **Catatan Distribusi:** Jika memindahkan `sela-notch.exe` ke PC lain untuk uji coba dan ingin fitur **WhatsApp Linked Device** ikut aktif, sertakan folder `wa-bridge/` di direktori yang sama dengan `sela-notch.exe` (dengan Node.js terpasang).
 
 ---
 
@@ -144,7 +146,7 @@ Hasil build akan tersedia di:
 
 | Area | Shortcut / Aksi | Fungsi |
 | :--- | :--- | :--- |
-| **System Tray** | Klik kiri ikon tray | Tampilkan / sembunyikan Orbit Notch |
+| **System Tray** | Klik kiri ikon tray | Tampilkan / sembunyikan Sela Notch |
 | **System Tray** | Klik kanan ikon tray | Toggle Notch, Now Playing, WhatsApp, Reset Posisi, atau Keluar |
 | **Timer** | `Space` / `R` / `L` | Mulai-Jeda / Reset / Catat Lap (Stopwatch) |
 | **Kalkulator** | `0-9`, `+ - * / % ( ) ^`, `Enter`, `Backspace`, `Esc`, `Ctrl+C` | Ketik hitungan langsung, hitung, hapus, reset, atau salin hasil |
@@ -156,7 +158,8 @@ Hasil build akan tersedia di:
 
 ```text
 widget/
-├── docs/screenshots/           # Screenshot tampilan aplikasi (Retina 2x PNG)
+├── docs/                       # Logo (logo.png) & screenshot tampilan Retina 2x
+├── public/logo.svg             # Favicon & logo vektor Sela Notch
 ├── src/                        # Frontend React 19 + TypeScript + Tailwind v4
 │   ├── App.tsx                 # Router jendela (Notch, Now Playing, WhatsApp) + ErrorBoundary
 │   ├── index.css               # Token tema, animasi morphing, dan styling WebView2-safe
